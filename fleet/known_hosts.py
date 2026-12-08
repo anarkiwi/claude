@@ -20,6 +20,9 @@ import yaml
 
 KEY_TYPES = "ed25519,ecdsa,rsa"
 GITHUB = "github.com"
+# Keys the inventory states for its hosts, beside the inventory file. ssh-keyscan
+# reports one key per type, so a second ECDSA curve is only learnt from here.
+PUBLISHED = "ssh_known_hosts"
 GITHUB_META = "https://api.github.com/meta"
 CONNECTION_VARS = (
     "ansible_connection",
@@ -241,6 +244,16 @@ def previous_entries(path):
     return by_host
 
 
+def published_entries(path, names):
+    """Return the lines of the inventory's own known_hosts that name one of names."""
+    return [
+        line
+        for lines in previous_entries(path).values()
+        for line in lines
+        if names & {unbracket(token) for token in line.split(None, 1)[0].split(",")}
+    ]
+
+
 def targets(host, domain):
     """Return the addresses ssh-keyscan should reach host at."""
     fqdn = f"{host.name}.{domain}" if domain else host.name
@@ -312,6 +325,12 @@ def main(argv=None):
         state = "fresh" if fresh else ("kept previous" if lines else "unreachable, no keys")
         print(f"   [{done}/{len(found)}] {name}: {len(lines)} keys, {state}", file=sys.stderr)
         known += lines
+    published = published_entries(
+        os.path.join(os.path.dirname(os.path.abspath(args.inventory)), PUBLISHED),
+        {host.name for host in hosts},
+    )
+    print(f"   {len(published)} keys published by the inventory", file=sys.stderr)
+    known += [line for line in published if line not in known]
     replace(os.path.join(args.out, "ssh_config"), ssh_config(hosts))
     replace(os.path.join(args.out, "known_hosts"), "".join(f"{line}\n" for line in known))
     return 0

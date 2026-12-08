@@ -334,3 +334,24 @@ def test_script_entrypoint(tmp_path):
     assert "0 all hosts" in proc.stderr
     assert (tmp_path / "known_hosts").read_text() == ""
     assert (tmp_path / "ssh_config").read_text() == ""
+
+
+@pytest.mark.usefixtures("offline")
+def test_main_adds_published_keys_for_selected_hosts(inventory, tmp_path, capsys):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "known_hosts").write_text("hovercraft,10.1.1.1 t previous\n")
+    inventory.with_name("ssh_known_hosts").write_text(
+        "fogbank,192.168.5.2 t published\n"
+        "[a.example]:2200,[hovercraft]:2200 t second\n"
+        "hovercraft,10.1.1.1 t previous\n"
+        "ap1,10.0.0.9 t unselected\n"
+    )
+    assert known_hosts.main([str(inventory), str(out), "--group", "claude"]) == 0
+    assert (out / "known_hosts").read_text().splitlines() == [
+        "github.com ssh-ed25519 AAAAgh",
+        "hovercraft,10.1.1.1 t previous",
+        "fogbank,192.168.5.2 t published",
+        "[a.example]:2200,[hovercraft]:2200 t second",
+    ]
+    assert "3 keys published by the inventory" in capsys.readouterr().err
