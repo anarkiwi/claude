@@ -77,7 +77,8 @@ nothing generated at build time. A new `COPY` source needs a matching `!` entry.
 ## Host keys
 
 On each run, `run.sh` refreshes `~/.ssh/fleet/known_hosts` and
-`~/.ssh/fleet/ssh_config` with `fleet/known_hosts.py`, run in the image it has
+`~/.ssh/fleet/ssh_config` with `fleet/known_hosts.py` (adding any keys the inventory
+publishes for those hosts in `ssh_known_hosts` beside it), run in the image it has
 just built (which carries `python3-yaml`):
 
 - GitHub's keys, from the `ssh_keys` that `https://api.github.com/meta` publishes.
