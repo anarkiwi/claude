@@ -103,6 +103,77 @@ def test_script_entrypoint(session):
         capture_output=True,
         text=True,
         check=True,
+        cwd=session,
         env={"CLAUDE_PROJECT_DIR": str(session), "PATH": "/usr/bin:/bin"},
     )
     assert reason(proc.stdout)
+
+
+def make_repo(path):
+    path.mkdir(parents=True)
+    hooktest.git(path, "init", "--quiet", "--initial-branch=main")
+    hooktest.git(path, "config", "user.email", "hook@example.invalid")
+    hooktest.git(path, "config", "user.name", "Hook Test")
+    hooktest.git(path, "commit", "--quiet", "--allow-empty", "-m", "root")
+    return path
+
+
+@pytest.fixture(name="other")
+def other_fixture(session, monkeypatch):
+    monkeypatch.setattr(worktree_guard, "SCRATCH", str(session.parent))
+    return make_repo(session.parent / "other")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C ../other worktree add .claude/worktrees/x",
+        "git -C ../other worktree add {other}/.claude/worktrees/x",
+        "cd ../other && git worktree add .claude/worktrees/x",
+        "cd ../other && git worktree move .claude/worktrees/a .claude/worktrees/b",
+    ],
+)
+def test_other_repo_inside_own_checkout_allowed(session, other, command, monkeypatch, capsys):
+    payload = bash(command.format(other=other), session)
+    assert run(payload, monkeypatch, capsys) == ""
+
+
+@pytest.mark.parametrize(
+    "command, place",
+    [
+        ("git -C ../other worktree add {session}/.claude/worktrees/x", "other"),
+        ("cd ../other && git worktree add ../repo/x", "other"),
+        ("cd ../other && git worktree add ../elsewhere", "other"),
+        ("git worktree add ../elsewhere && git -C ../other worktree add y", "session"),
+    ],
+)
+def test_other_repo_misplaced_denied(other, command, place, monkeypatch, capsys):
+    session = other.parent / "repo"
+    payload = bash(command.format(session=session), session)
+    detail = reason(run(payload, monkeypatch, capsys))
+    expected = other if place == "other" else session
+    assert f"place it under {expected}/.claude/worktrees/<branch>" in detail
+    assert "  ->  " in detail and f"{other}/y" not in detail
+
+
+def test_other_repo_outside_scratch_denied(session, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(worktree_guard, "SCRATCH", str(tmp_path / "scratch"))
+    other = make_repo(tmp_path / "other")
+    payload = bash("git -C ../other worktree add .claude/worktrees/x", session)
+    detail = reason(run(payload, monkeypatch, capsys))
+    assert f"nowhere: {other} is not under {tmp_path / 'scratch'}" in detail
+
+
+def test_other_repo_nested_in_session_denied(session, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(worktree_guard, "SCRATCH", str(tmp_path))
+    nested = make_repo(session / "nested")
+    payload = bash("cd nested && git worktree add .claude/worktrees/x", session)
+    detail = reason(run(payload, monkeypatch, capsys))
+    assert f"nowhere: {nested} is inside the session's repo" in detail
+
+
+def test_unknown_repo_falls_back_to_session_rule(session, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(worktree_guard, "SCRATCH", str(tmp_path))
+    assert run(bash("git -C missing worktree add ../x", session), monkeypatch, capsys) == ""
+    detail = reason(run(bash("git -C missing worktree add ../../x", session), monkeypatch, capsys))
+    assert f"inside the session's repo ({session})" in detail
