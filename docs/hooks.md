@@ -1,23 +1,26 @@
 # Hooks
 
-PreToolUse guards under `hooks/`. Each reads the Claude Code hook payload on
-stdin and, on a violation, emits a `deny` decision on stdout; silence (exit 0,
-no output) allows the call.
+Claude Code hooks under `hooks/`. Most are PreToolUse guards: each reads the
+hook payload on stdin and, on a violation, emits a `deny` decision on stdout;
+silence (exit 0, no output) allows the call. `worktree_prune.py` is a
+SessionStart hook that tidies merged branches before the session begins.
 
 Wiring:
 
 - `settings.json` registers each guard under `hooks.PreToolUse`, referencing it
   by absolute path, with the matcher for the tools it inspects
   (`Write|Edit|MultiEdit|NotebookEdit` for write guards, `Bash` for
-  command guards).
+  command guards), and `worktree_prune.py` under `hooks.SessionStart` with the
+  `startup` matcher.
 - The `Dockerfile.claude` `COPY`s each guard to `/usr/local/bin/` so that path exists
   in the container. Guards run on the system `python3` -- pinned by shebang, so
   the session's activated venv does not shadow it -- and `pygments`, their only
   third-party dependency, is installed from apt as `python3-pygments`.
 - The `Dockerfile.claude` also bakes `settings.json` into the image; `entrypoint.sh`
   seeds the writable in-container `~/.claude/settings.json` from the host and
-  merges this `hooks.PreToolUse` block in (deduped, idempotent). The guard is
-  therefore self-wiring — it runs even when the host settings omit it.
+  unions each event list under `hooks` with the host's (deduped, idempotent).
+  The hooks are therefore self-wiring — they run even when the host settings
+  omit them.
 
 ## min_comments.py
 
@@ -121,6 +124,42 @@ repo is unconstrained. The deny names each offending command, its target and
 where it belongs, `<repo>/.claude/worktrees/<branch>`, which must be gitignored
 -- this repo ignores `/.claude/worktrees/`.
 
+## worktree_prune.py
+
+Removes local branches, and the linked worktrees holding them, whose work is
+already merged upstream, so finished worktrees do not accumulate across
+sessions. Runs on SessionStart with the `startup` matcher, on the repo holding
+`CLAUDE_PROJECT_DIR` (the payload `cwd` when that is unset); outside a repo it
+exits silently.
+
+1. The default branch is the target of `origin/HEAD`, else `main`. With an
+   `origin` remote it runs `git fetch --prune origin` and judges branches
+   against `origin/<default>`; without one, against the local `<default>`.
+2. The local default branch is fast-forwarded to `origin/<default>`: by
+   `git merge --ff-only` in the worktree that has it checked out, else by a
+   compare-and-swap `git update-ref`. A local branch that is ahead or has
+   diverged, or a checkout whose local changes block the merge, is reported
+   and left alone.
+3. Every other local branch counts as merged when its tip is an ancestor of
+   the reference, or when the reference holds its net change as a
+   patch-equivalent commit (a squash merge, found with `git commit-tree` and
+   `git cherry`). Kept regardless: a branch whose reflog shows it never
+   advanced since creation, one checked out in a locked worktree, and one
+   checked out in the session's worktree or the main worktree.
+4. A merged branch's linked worktree is removed with
+   `git worktree remove --force --force`, which discards untracked and ignored
+   files; a directory that survives (a worktree with submodules) is deleted
+   and the worktree record pruned. The branch is then deleted with
+   `git branch -D`, and `git worktree prune` runs once at the end. Nothing on
+   the remote is touched.
+
+git runs with `GIT_TERMINAL_PROMPT=0`, ssh in batch mode and a per-command
+timeout, so an unreachable remote cannot stall startup; a failed step is
+reported and skipped, and the hook always exits 0. Each branch is logged to
+stderr as `[i/n] branch: action` while it is processed, and a summary --
+the default branch's update, each removal, each kept branch with its reason --
+goes to stdout, which Claude Code shows to the session as context.
+
 ## commits.py
 
 Shared parsing rather than a guard of its own: every `Bash` guard imports it.
@@ -137,6 +176,7 @@ directory is the script directory, so it is on `sys.path` when a guard runs.
 
     cd hooks
     pytest -n auto --cov=min_comments --cov=format_check --cov=commits \
-        --cov=durable_comments --cov=worktree_guard --cov-fail-under=85
+        --cov=durable_comments --cov=worktree_guard --cov=worktree_prune \
+        --cov-fail-under=85
 
 `black --check .` and `pylint` also run in CI (`.github/workflows/lint.yml`).

@@ -22,9 +22,9 @@ fi
 
 # Seed the writable settings.json from the host (or {} if absent), then overlay
 # the image's canonical settings, which win: that is what enables auto
-# permission mode and the PreToolUse guards without depending on host settings.
-# The allow and hook lists are unioned rather than replaced, so host entries
-# survive, deduped so re-runs stay idempotent.
+# permission mode and the hooks without depending on host settings. The allow
+# list and every event's hook list are unioned rather than replaced, so host
+# entries survive, deduped so re-runs stay idempotent.
 SETTINGS_SEED="${HOME}/.claude/settings.json.seed"
 SETTINGS="${HOME}/.claude/settings.json"
 IMAGE_SETTINGS="/usr/local/share/claude-settings.json"
@@ -35,7 +35,8 @@ fi
 printf '%s' "${BASE}" | jq --slurpfile s "${IMAGE_SETTINGS}" '
     def union($a; $b): (($a // []) + ($b // [])) | unique_by(tojson);
     . as $host | ($host * $s[0])
-    | .hooks.PreToolUse = union($host.hooks.PreToolUse; $s[0].hooks.PreToolUse)
+    | .hooks = reduce (($host.hooks // {}) + ($s[0].hooks // {}) | keys[]) as $e
+        (.hooks // {}; .[$e] = union($host.hooks[$e]; $s[0].hooks[$e]))
     | .permissions.allow = union($host.permissions.allow; $s[0].permissions.allow)
 ' > "${SETTINGS}"
 
