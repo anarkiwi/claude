@@ -156,7 +156,7 @@ COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 # PreToolUse guards, referenced by settings.json at these absolute paths and run
 # on the system python3: excess comment volume on Python writes, unformatted
 # content or a comment that will go stale on git commit (black, clang-format and
-# pygments, installed above), and a git worktree outside the session's repo.
+# pygments, installed above), and a git worktree outside the repo it belongs to.
 # commits.py is the shared git command parsing the Bash guards import by module name, so it keeps its .py name beside them, in
 # their own directory on sys.path.
 COPY --chmod=0755 hooks/min_comments.py /usr/local/bin/min-comments-hook

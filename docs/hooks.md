@@ -100,21 +100,26 @@ tracked tree (`.github/workflows/lint.yml`):
 
 ## worktree_guard.py
 
-Enforces that a git worktree lives inside the repo the session started in, so
-branches stay beside their checkout instead of scattering across the shared
-filesystem. Walks the `Bash` command with the same parsing as the commit guards
-(`cd`, `git -C`, `&&` chains) and finds each `git worktree add <path>` and
+Enforces that a git worktree lives inside the repo it belongs to, so branches
+stay beside their checkout instead of scattering across the shared filesystem.
+Walks the `Bash` command with the same parsing as the commit guards (`cd`,
+`git -C`, `&&` chains) and finds each `git worktree add <path>` and
 `git worktree move <worktree> <new-path>`, skipping the options that take a
 value (`-b`, `-B`, `--reason`) and honouring `--`. The target is resolved the
 way git would -- against the cwd after any `-C` -- then through `realpath`, so
 neither `..` nor a symlink escapes.
 
-The boundary is the main worktree of the repo holding `CLAUDE_PROJECT_DIR` (the
-payload `cwd` when that is unset), so a session started in a linked worktree may
-still create siblings within the same repo. A session started outside any repo
-is unconstrained. The deny names each offending command and its target, and
-points at `.claude/worktrees/<branch>`, which must be gitignored -- this repo
-ignores `/.claude/worktrees/`.
+The session repo is the one holding `CLAUDE_PROJECT_DIR` (the payload `cwd`
+when that is unset), and each repo is identified by its main worktree, so a
+session started in a linked worktree may still create siblings within the same
+repo. A command operating on the session repo, or on a directory that is not a
+repo, must place its worktree inside the session repo. A command operating on
+another repo must place its worktree inside that repo's main worktree, which
+must be under `/scratch`, and never inside the session repo -- so another repo
+nested in the session repo gets no worktrees. A session started outside any
+repo is unconstrained. The deny names each offending command, its target and
+where it belongs, `<repo>/.claude/worktrees/<branch>`, which must be gitignored
+-- this repo ignores `/.claude/worktrees/`.
 
 ## commits.py
 

@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""PreToolUse guard denying a git worktree placed outside the session's repo.
-The boundary is the main worktree of the repo holding CLAUDE_PROJECT_DIR; a
-session started outside any repo is unconstrained."""
+"""PreToolUse guard denying a git worktree placed outside the repo it belongs to.
+A session repo worktree stays in the session repo's main worktree; another repo's
+stays in that repo's main worktree, under SCRATCH and outside the session repo.
+A session started outside any repo is unconstrained."""
 
 import json
 import os
@@ -14,10 +15,11 @@ VALUE_OPTS = frozenset({"-b", "-B", "--reason"})
 # Index, among a subcommand's positionals, of the path that receives the worktree.
 TARGET = {"add": 0, "move": 1}
 SUGGEST = ".claude/worktrees"
+SCRATCH = "/scratch"
 
 
 def worktree_target(segment, cwd):
-    """Return the absolute path a `git worktree add|move` segment creates, else None."""
+    """Return (repo dir, target path) for a `git worktree add|move` segment, else None."""
     if not segment or os.path.basename(segment[0]) != "git":
         return None
     repo, i = commits.skip_git_options(segment, cwd)
@@ -36,7 +38,15 @@ def worktree_target(segment, cwd):
         elif token in VALUE_OPTS:
             j += 1
     index = TARGET[action]
-    return commits.resolve(repo, positional[index]) if len(positional) > index else None
+    if len(positional) <= index:
+        return None
+    return repo, commits.resolve(repo, positional[index])
+
+
+def main_root(path):
+    """Return the main worktree of the repo holding path, else None."""
+    listing = commits.git(path, "worktree", "list", "--porcelain", text=True)
+    return listing.split("\n", 1)[0].removeprefix("worktree ") if listing else None
 
 
 def contains(root, path):
@@ -44,30 +54,52 @@ def contains(root, path):
     return os.path.commonpath((root, path)) == root
 
 
+def suggestion(root, other, target):
+    """Return None if target is an allowed worktree path, else where it belongs."""
+    if other is None or os.path.realpath(other) == os.path.realpath(root):
+        return None if contains(root, target) else f"under {root}/{SUGGEST}/<branch>"
+    if not contains(SCRATCH, other):
+        return f"nowhere: {other} is not under {SCRATCH}"
+    if contains(root, other):
+        return f"nowhere: {other} is inside the session's repo"
+    if contains(other, target) and not contains(root, target):
+        return None
+    return f"under {other}/{SUGGEST}/<branch>"
+
+
 def violations(event, root):
-    """Yield (command, target) for each worktree the payload would place outside root."""
+    """Yield (command, target, suggestion) for each worktree the payload misplaces."""
+    roots = {}
     for cwd, segment in commits.commands(event):
-        target = worktree_target(segment, cwd)
-        if target is not None and not contains(root, target):
-            yield " ".join(segment), target
+        found = worktree_target(segment, cwd)
+        if found is None:
+            continue
+        repo, target = found
+        if repo not in roots:
+            roots[repo] = main_root(repo)
+        place = suggestion(root, roots[repo], target)
+        if place is not None:
+            yield " ".join(segment), target, place
 
 
 def main():
     event = commits.payload()
     project = os.environ.get("CLAUDE_PROJECT_DIR") or (event or {}).get("cwd")
-    listing = project and commits.git(project, "worktree", "list", "--porcelain", text=True)
-    if not event or not listing:
+    root = project and main_root(project)
+    if not event or not root:
         return 0
-    root = listing.split("\n", 1)[0].removeprefix("worktree ")
     found = list(violations(event, root))
     if found:
-        lines = "\n".join(f"  {cmd}  ->  {target}" for cmd, target in found)
+        lines = "\n".join(
+            f"  {cmd}  ->  {target}\n    place it {place}" for cmd, target, place in found
+        )
         print(
             json.dumps(
                 commits.deny(
-                    f"Blocked: worktrees must live inside the session's repo ({root}).\n"
-                    f"{lines}\nPlace it under {os.path.join(root, SUGGEST)}/<branch> "
-                    "and keep that directory gitignored."
+                    f"Blocked: worktrees must live inside the session's repo ({root}); "
+                    f"another repo's inside its own checkout under {SCRATCH}, never "
+                    f"inside the session's repo.\n{lines}\n"
+                    "Keep that directory gitignored."
                 )
             )
         )
