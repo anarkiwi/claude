@@ -4,7 +4,6 @@ Checks the bytes the commit would record -- index, worktree or pathspec -- so a
 style failure surfaces here rather than in CI."""
 
 import collections
-import json
 import subprocess
 import sys
 
@@ -87,12 +86,7 @@ def formattable(path):
 
 
 def main():
-    found = []
-    for root, contents in commits.committed(commits.payload(), formattable):
-        found += violations(root, contents)
-    if found:
-        print(json.dumps(commits.deny(reason(found))))
-    return 0
+    return commits.deny_commits(formattable, violations, reason)
 
 
 if __name__ == "__main__":

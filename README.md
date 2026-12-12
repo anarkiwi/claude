@@ -42,5 +42,15 @@ a coding directive; run their tests with `cd hooks && pytest -n auto`.
 | `min_comments.py` | Python docstring descriptions over 3 lines (PEP 257, sections excluded), or consecutive comment lines |
 | `format_check.py` | `git commit` whose content fails `black` (Python) or `clang-format` (C/C++) |
 | `durable_comments.py` | `git commit` whose comments carry a measurement, a percentage, a date, or the story of an earlier version |
+| `worktree_guard.py` | a git worktree outside the repo it belongs to |
+| `docker_mount_guard.py` | `docker run -v` with a missing source under `/scratch` |
+| `wait_guard.py` | wait loops that can hang: `pgrep -f`/`ps` or `gh` polled in a loop, `gh pr checks --watch`, sleeping loops with no `timeout`, `inotifywait` on NFS |
 
 See [docs/hooks.md](docs/hooks.md).
+
+## Tools
+
+`pr-wait <PR> [--merge]` waits for a PR's checks and mergeability, optionally
+merges it, and exits with a code naming the outcome (conflict, failed checks,
+blocked, ...). `waitpid` (util-linux-extra) and `tail --pid` wait on a process.
+See [docs/tools.md](docs/tools.md).

@@ -49,20 +49,15 @@ def main_root(path):
     return listing.split("\n", 1)[0].removeprefix("worktree ") if listing else None
 
 
-def contains(root, path):
-    root, path = os.path.realpath(root), os.path.realpath(path)
-    return os.path.commonpath((root, path)) == root
-
-
 def suggestion(root, other, target):
     """Return None if target is an allowed worktree path, else where it belongs."""
     if other is None or os.path.realpath(other) == os.path.realpath(root):
-        return None if contains(root, target) else f"under {root}/{SUGGEST}/<branch>"
-    if not contains(SCRATCH, other):
+        return None if commits.contains(root, target) else f"under {root}/{SUGGEST}/<branch>"
+    if not commits.contains(SCRATCH, other):
         return f"nowhere: {other} is not under {SCRATCH}"
-    if contains(root, other):
+    if commits.contains(root, other):
         return f"nowhere: {other} is inside the session's repo"
-    if contains(other, target) and not contains(root, target):
+    if commits.contains(other, target) and not commits.contains(root, target):
         return None
     return f"under {other}/{SUGGEST}/<branch>"
 
