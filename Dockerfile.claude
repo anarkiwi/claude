@@ -53,7 +53,8 @@ RUN sed -i 's|https://|http://|g' \
         ripgrep less jq python3 python3-pip python3-venv python3-dev \
         python3-pygments python3-yaml \
         libusb-1.0-0-dev libudev-dev libhidapi-dev libftdi1-dev \
-        build-essential pkg-config gfortran sudo time black clang-format
+        build-essential pkg-config gfortran sudo time black clang-format \
+        util-linux-extra
 
 # Docker CLI only (talks to the bind-mounted host daemon socket).
 # Stays on https: download.docker.com (CloudFront) 301-redirects http to https,
@@ -157,7 +158,7 @@ COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 # system python3. PreToolUse guards: excess comment volume on Python writes,
 # unformatted content or a comment that will go stale on git commit (black,
 # clang-format and pygments, installed above), and a git worktree outside the
-# repo it belongs to. SessionStart: removal of branches and worktrees already
+# repo it belongs to, and a hand-written wait loop that can hang. SessionStart: removal of branches and worktrees already
 # merged upstream, after fast-forwarding the default branch.
 # commits.py is the shared git command parsing the Bash guards import by module name, so it keeps its .py name beside them, in
 # their own directory on sys.path.
@@ -166,8 +167,12 @@ COPY --chmod=0755 hooks/format_check.py /usr/local/bin/format-check-hook
 COPY --chmod=0755 hooks/durable_comments.py /usr/local/bin/durable-comments-hook
 COPY --chmod=0755 hooks/worktree_guard.py /usr/local/bin/worktree-guard-hook
 COPY --chmod=0755 hooks/docker_mount_guard.py /usr/local/bin/docker-mount-guard-hook
+COPY --chmod=0755 hooks/wait_guard.py /usr/local/bin/wait-guard-hook
 COPY --chmod=0755 hooks/worktree_prune.py /usr/local/bin/worktree-prune-hook
 COPY --chmod=0644 hooks/commits.py /usr/local/bin/commits.py
+
+# pr-wait: the sanctioned way to wait on, and optionally merge, a GitHub PR.
+COPY --chmod=0755 tools/pr_wait.py /usr/local/bin/pr-wait
 
 # Canonical shared settings (auto permission mode, allow list, hooks);
 # the entrypoint overlays these on the host seed, so they apply without host

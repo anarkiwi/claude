@@ -7,16 +7,14 @@ import sys
 
 import pytest
 
+import hooktest
 import min_comments
 
 HOOK = min_comments.__file__
 
 
 def run(payload, monkeypatch, capsys):
-    """Drive main() in-process; return its stdout (empty string = allow)."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    assert min_comments.main() == 0
-    return capsys.readouterr().out.strip()
+    return hooktest.drive(min_comments.main, payload, monkeypatch, capsys)
 
 
 def write(path, content):

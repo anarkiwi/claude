@@ -177,12 +177,26 @@ def payload():
         return None
 
 
+def contains(root, path):
+    """Return whether path, symlinks resolved, lies within root."""
+    root, path = os.path.realpath(root), os.path.realpath(path)
+    return os.path.commonpath((root, path)) == root
+
+
+def bash_command(event):
+    """Return (cwd, command string) of a Bash payload, else None."""
+    if not event or event.get("tool_name") != "Bash":
+        return None
+    return event.get("cwd") or os.getcwd(), event.get("tool_input", {}).get("command", "")
+
+
 def commands(event):
     """Yield (cwd, argv) for each simple command in a Bash payload, following cd."""
-    if not event or event.get("tool_name") != "Bash":
+    bash = bash_command(event)
+    if bash is None:
         return
-    cwd = previous = event.get("cwd") or os.getcwd()
-    for segment in segments(event.get("tool_input", {}).get("command", "")):
+    cwd = previous = bash[0]
+    for segment in segments(bash[1]):
         if segment and segment[0] == "cd":
             target = segment[1] if len(segment) > 1 else "~"
             cwd, previous = previous if target == "-" else resolve(cwd, target), cwd
@@ -213,3 +227,13 @@ def deny(reason):
             "permissionDecisionReason": reason,
         }
     }
+
+
+def deny_commits(wanted, collect, explain):
+    """Deny the payload's git commits if collect(root, contents) finds anything; return 0."""
+    found = []
+    for root, contents in committed(payload(), wanted):
+        found += collect(root, contents)
+    if found:
+        print(json.dumps(deny(explain(found))))
+    return 0

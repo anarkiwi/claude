@@ -5,7 +5,6 @@ belongs in docs and the story of how the code got here belongs in the commit
 message. Given paths instead of a hook payload, it surveys them and reports."""
 
 import argparse
-import json
 import pathlib
 import re
 import sys
@@ -228,12 +227,7 @@ def reason(found):
 
 def hook():
     """Read a hook payload on stdin and deny a commit carrying a stale comment."""
-    found = []
-    for _, contents in commits.committed(commits.payload(), wanted):
-        found += findings(contents)
-    if found:
-        print(json.dumps(commits.deny(reason(found))))
-    return 0
+    return commits.deny_commits(wanted, lambda _, contents: findings(contents), reason)
 
 
 def survey(paths, listing):

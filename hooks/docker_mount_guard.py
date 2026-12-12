@@ -102,11 +102,6 @@ def host_source(spec, cwd):
     return os.path.realpath(commits.resolve(cwd, source))
 
 
-def contains(root, path):
-    root, path = os.path.realpath(root), os.path.realpath(path)
-    return os.path.commonpath((root, path)) == root
-
-
 def violations(event):
     """Yield each missing bind-mount source under SCRATCH the payload would create."""
     for cwd, segment in commits.commands(event):
@@ -115,7 +110,7 @@ def violations(event):
             continue
         for spec in volumes(args):
             source = host_source(spec, cwd)
-            if source and contains(SCRATCH, source) and not os.path.exists(source):
+            if source and commits.contains(SCRATCH, source) and not os.path.exists(source):
                 yield source
 
 

@@ -152,6 +152,25 @@ The deny lists each missing source and says to create it first inside a
 gitignored directory of the repo being worked in, never as a new directory
 elsewhere under `/scratch`, or to use `--mount type=bind,...`.
 
+## wait_guard.py
+
+Denies a hand-written wait that can hang, naming the replacement for each:
+
+| Pattern | Why | Replacement |
+| --- | --- | --- |
+| `pgrep -f`, `pkill -f` or any `ps` inside a loop | the pattern is also in the command line of the shell running the loop, so it matches itself | capture `$!`, then `tail --pid=$PID -f /dev/null` or `waitpid $PID`; or `run_in_background` |
+| `gh pr`, `gh run` or `gh api` inside a loop; `gh pr checks --watch` anywhere | misses merge conflicts, so it can wait forever, and multiplies watchers | `pr-wait <PR> [--merge]` (see [tools.md](tools.md)) |
+| a `while`/`until` loop that sleeps, not under `timeout` and not bounded by a numeric test (`-lt`, `-le`, `-gt`, `-ge`) | no deadline | `timeout <s> bash -c 'until <cond>; do sleep 5; done'` |
+| `inotifywait` on a path under `/scratch` | NFS: inotify misses changes made from other hosts | a bounded poll |
+
+A loop is the text between `while`/`until`/`for` and its `done`, nested loops
+included; `watch <cmd>` counts as a loop around its command. Wrappers (`timeout`,
+`env`, `nice`, `nohup`, `setsid`, `stdbuf`, `sudo`, leading `VAR=value`) are
+skipped to find the real command, and `bash|sh|zsh -c SCRIPT` is scanned as a
+nested command, bounded when a `timeout` wraps it. Heredoc bodies are data and
+are not scanned. It is a token scanner, not a shell interpreter: an unparseable
+command is allowed.
+
 ## worktree_prune.py
 
 Removes local branches, and the linked worktrees holding them, whose work is
@@ -196,7 +215,9 @@ simple command with the cwd it runs in, and `skip_git_options()` finds a git
 subcommand past `-C` and the other global options. On top of those it walks the `Bash` command through `cd`, `git -C` and `&&` chains, works
 out which files each `git commit` in it would record — index content, or
 worktree content under `-a`/`--all` and a trailing pathspec — and returns them
-as bytes, along with the `deny` payload the guards emit. The image `COPY`s it to
+as bytes, along with the `deny` payload the guards emit, `deny_commits()` (the
+whole body of a guard over committed content), `bash_command()` and
+`contains()`. The image `COPY`s it to
 `/usr/local/bin/commits.py`, beside the guards and keeping its module name: that
 directory is the script directory, so it is on `sys.path` when a guard runs.
 
