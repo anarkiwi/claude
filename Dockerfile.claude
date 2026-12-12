@@ -165,6 +165,7 @@ COPY --chmod=0755 hooks/min_comments.py /usr/local/bin/min-comments-hook
 COPY --chmod=0755 hooks/format_check.py /usr/local/bin/format-check-hook
 COPY --chmod=0755 hooks/durable_comments.py /usr/local/bin/durable-comments-hook
 COPY --chmod=0755 hooks/worktree_guard.py /usr/local/bin/worktree-guard-hook
+COPY --chmod=0755 hooks/docker_mount_guard.py /usr/local/bin/docker-mount-guard-hook
 COPY --chmod=0755 hooks/worktree_prune.py /usr/local/bin/worktree-prune-hook
 COPY --chmod=0644 hooks/commits.py /usr/local/bin/commits.py
 

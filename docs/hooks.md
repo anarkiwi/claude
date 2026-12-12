@@ -124,6 +124,34 @@ repo is unconstrained. The deny names each offending command, its target and
 where it belongs, `<repo>/.claude/worktrees/<branch>`, which must be gitignored
 -- this repo ignores `/.claude/worktrees/`.
 
+## docker_mount_guard.py
+
+Enforces that a container bind mount never creates a directory on the shared
+filesystem. The Docker daemon creates a missing `-v`/`--volume` source as root,
+which leaves a stray root-owned directory outside any repo. Walks the `Bash`
+command with the same parsing as the other guards (`cd`, `&&` chains) and finds
+each `docker run`, `docker create`, `docker container run` and
+`docker container create`, skipping docker's global options (`-H`, `--context`,
+`--config`, `--log-level`, the TLS options, ...). The `run`/`create` options are
+parsed up to the image, so arguments to the container's own command are never
+inspected; options taking a value consume it, short flags may be clustered
+(`-itv src:dst`), and `--` ends the options.
+
+The source of each `-v`/`--volume` value is the text before its first `:`. It is
+a host path only when it starts with `/`, `~`, `./` or `../`, or is `.` or `..`;
+anything else is a named volume, a value with no `:` is an anonymous volume, and
+a source holding an unexpanded `$` is skipped. Host paths are resolved against
+the cwd and through `realpath`, so a symlink to a missing target counts as
+missing. Only sources under `/scratch` are checked: other host paths, such as
+`/local`, live on the Docker host and are not visible in this container.
+`--mount type=bind,...` is not checked, because it fails on a missing source
+instead of creating it. The guard applies whether or not the session is in a
+repo.
+
+The deny lists each missing source and says to create it first inside a
+gitignored directory of the repo being worked in, never as a new directory
+elsewhere under `/scratch`, or to use `--mount type=bind,...`.
+
 ## worktree_prune.py
 
 Removes local branches, and the linked worktrees holding them, whose work is
@@ -177,6 +205,6 @@ directory is the script directory, so it is on `sys.path` when a guard runs.
     cd hooks
     pytest -n auto --cov=min_comments --cov=format_check --cov=commits \
         --cov=durable_comments --cov=worktree_guard --cov=worktree_prune \
-        --cov-fail-under=85
+        --cov=docker_mount_guard --cov-fail-under=85
 
 `black --check .` and `pylint` also run in CI (`.github/workflows/lint.yml`).
