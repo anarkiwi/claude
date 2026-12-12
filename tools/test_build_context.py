@@ -1,0 +1,59 @@
+"""Every local COPY source in Dockerfile.claude must survive the .dockerignore allowlist."""
+
+import fnmatch
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def copy_sources(dockerfile):
+    text = re.sub(r"\\\n", " ", dockerfile.read_text(encoding="utf-8"))
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].upper() != "COPY":
+            continue
+        args = [w for w in words[1:] if not w.startswith("--")]
+        if any(w.startswith("--from") for w in words[1:]):
+            continue
+        yield from args[:-1]
+
+
+def included(path, patterns):
+    keep = True
+    for pattern in patterns:
+        negate = pattern.startswith("!")
+        if fnmatch.fnmatchcase(path, pattern.lstrip("!")):
+            keep = negate
+    return keep
+
+
+def ignore_patterns(dockerignore):
+    lines = dockerignore.read_text(encoding="utf-8").splitlines()
+    return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def test_included_last_match_wins():
+    patterns = ["*", "!hooks/*.py", "hooks/secret.py"]
+    assert included("hooks/a.py", patterns)
+    assert not included("hooks/secret.py", patterns)
+    assert not included("run.sh", patterns)
+
+
+def test_copy_sources_skips_other_stages(tmp_path):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM x\nCOPY --from=dist --chmod=0755 \\\n    a /b\nCOPY --chmod=0644 c d /e/\n",
+        encoding="utf-8",
+    )
+    assert list(copy_sources(dockerfile)) == ["c", "d"]
+
+
+def test_every_copy_source_reaches_build_context():
+    patterns = ignore_patterns(ROOT / ".dockerignore")
+    sources = list(copy_sources(ROOT / "Dockerfile.claude"))
+    assert sources
+    missing = [s for s in sources if not included(s, patterns)]
+    assert not missing, f"add to .dockerignore: {missing}"
+    for source in sources:
+        assert (ROOT / source).is_file(), source

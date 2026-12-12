@@ -6,3 +6,4 @@
 !entrypoint.sh
 !settings.json
 !hooks/*.py
+!tools/pr_wait.py
