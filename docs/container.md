@@ -209,6 +209,11 @@ settings. The `permissions.allow` list and each event's hook list are unioned
 rather than replaced, so host entries survive; host-only keys (e.g. `theme`)
 pass through untouched.
 
+The image sets git's system `core.hooksPath` to agent-guards'
+`/usr/local/lib/agent-guards/git-hooks`, so every commit made in the container
+runs its pre-commit check on the content actually recorded, then the repo's
+own `.git/hooks/pre-commit`.
+
 agent-guards' rendered `claude/CLAUDE.md` is copied into the image as the
 container's global `~/.claude/CLAUDE.md`, so the shared coding directives reach
 every client from version control rather than from a per-host, per-identity
