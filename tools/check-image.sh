@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${1:-claude-code:local}"
 GUARDS="$(awk '/^FROM .* AS guards$/{print $2}' "${ROOT}/Dockerfile.claude")"
-STEPS=6
+STEPS=7
 STEP=0
 FAILED=0
 
@@ -79,6 +79,16 @@ out="$(in_image '
         "{hook_event_name: \"PreToolUse\", tool_name: \"Bash\", cwd: \$cwd,
           tool_input: {command: \"git commit -m bad\"}}" | "${cmd}"')" || rc=$?
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"${out}" >/dev/null || rc=1
+result "${rc}"
+
+step "the system git pre-commit hook rejects an unformatted commit"
+rc=0
+in_image '
+    repo="$(mktemp -d)"
+    git -C "${repo}" init -q
+    printf "x  =  1\n" >"${repo}/bad.py"
+    git -C "${repo}" add bad.py
+    ! git -C "${repo}" -c user.name=t -c user.email=t@t commit -qm bad 2>/dev/null' || rc=$?
 result "${rc}"
 
 exit "${FAILED}"
