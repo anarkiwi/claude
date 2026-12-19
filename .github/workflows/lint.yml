@@ -25,45 +25,7 @@ jobs:
         with:
           scandir: .
 
-  hooks:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: hooks
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      # black and clang-format come from apt, as they do in the image, so the
-      # commit guard and CI agree on formatting.
-      - run: sudo apt-get update && sudo apt-get install -y black clang-format
-      - run: pip install pytest pytest-xdist pytest-cov pylint pygments pysayme
-      - run: black --check .
-      - run: pylint ./*.py
-      - run: >-
-          pytest -n auto --cov=min_comments --cov=format_check --cov=commits
-          --cov=durable_comments --cov=worktree_guard --cov=worktree_prune
-          --cov=docker_mount_guard --cov=wait_guard --cov-fail-under=85
-      - run: pysayme check --behaviour
-
-  fleet:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: fleet
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: pip install black pytest pytest-xdist pytest-cov pylint pyyaml pysayme
-      - run: black --check .
-      - run: pylint ./*.py
-      - run: pytest -n auto --cov=known_hosts --cov-fail-under=85
-      - run: pysayme check --behaviour
-
-  tools:
+  build-context:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -76,7 +38,7 @@ jobs:
       - run: pip install black pytest pytest-xdist pytest-cov pylint
       - run: black --check .
       - run: pylint ./*.py
-      - run: pytest -n auto --cov=pr_wait --cov-fail-under=85
+      - run: pytest -n auto --cov=test_build_context --cov-fail-under=85
 
   comments:
     runs-on: ubuntu-latest
@@ -86,6 +48,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pygments
-      # The commit guard, run over the tracked tree: a stale comment anywhere in
-      # the repo fails the job.
-      - run: python3 hooks/durable_comments.py $(git ls-files)
+      # The commit guard from the agent-guards image Dockerfile.claude pins, run
+      # over the tracked tree: a stale comment anywhere in the repo fails the job.
+      - run: |
+          image="$(awk '/^FROM .* AS guards$/{print $2}' Dockerfile.claude)"
+          docker pull -q "${image}"
+          container="$(docker create "${image}" /none)"
+          docker cp "${container}:/usr/local/lib/agent-guards" "${RUNNER_TEMP}/guards"
+          docker rm "${container}"
+          python3 "${RUNNER_TEMP}/guards/durable_comments.py" $(git ls-files)

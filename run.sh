@@ -12,10 +12,11 @@
 # block below for why each identity on each host keeps its own. Config
 # (~/.claude.json, settings.json) is mounted read-only and copied to writable
 # paths by the entrypoint, so the client recognises the existing install; the
-# global CLAUDE.md comes from this repo via the image; session state (conversations, history, memories) lives in the
-# container and is discarded when it exits. /tmp is host-backed so it can be
-# inspected from outside, and is emptied at startup rather than carried over,
-# except for the venv that lives in it.
+# global CLAUDE.md comes from agent-guards via the image; session state
+# (conversations, history, memories) lives in the container and is discarded
+# when it exits. /tmp is host-backed so it can be inspected from outside, and
+# is emptied at startup rather than carried over, except for the venv that
+# lives in it.
 set -euo pipefail
 
 # Resolve this script's own directory so the build always targets the claude
@@ -261,21 +262,20 @@ fi
 # at the address and port ansible resolves for it, and an ssh_config sending
 # each inventory name to that same address, port and options -- so "ssh
 # numbers" works as "ssh fogbank" does, and nothing in the session can change
-# what is trusted. The scan runs in the image just built, which carries its
-# YAML parser, and replaces each file by rename; with the directory, not the
-# files, mounted, the session picks up a refresh as soon as it lands. So only
-# the first run, with nothing to fall back on, waits for it; later runs refresh
-# in the background, logging to FLEET_DIR/scan.log. A host that does not answer
-# keeps its previous entries.
+# what is trusted. The scan is agent-guards' fleet/known_hosts.py, run from the
+# image just built, which carries it and its YAML parser, and replaces each
+# file by rename; with the directory, not the files, mounted, the session picks
+# up a refresh as soon as it lands. So only the first run, with nothing to fall
+# back on, waits for it; later runs refresh in the background, logging to
+# FLEET_DIR/scan.log. A host that does not answer keeps its previous entries.
 FLEET_DIR="${HOME}/.ssh/fleet"
 install -d -m 0700 "${HOME}/.ssh"
 install -d -m 0700 "${FLEET_DIR}"
 if [[ -r "${FLEET_INVENTORY}" ]]; then
     SCAN=(docker run --rm --entrypoint python3 --dns-search "${DNS_SEARCH}"
         -v "$(dirname "${FLEET_INVENTORY}"):/fleet/inventory:ro"
-        -v "${SCRIPT_DIR}/fleet/known_hosts.py:/fleet/known_hosts.py:ro"
         -v "${FLEET_DIR}:/fleet/out"
-        "${IMAGE}" /fleet/known_hosts.py
+        "${IMAGE}" /usr/local/lib/agent-guards/fleet/known_hosts.py
         "/fleet/inventory/$(basename "${FLEET_INVENTORY}")" /fleet/out
         --group "${FLEET_GROUP}" --domain "${DNS_SEARCH}")
     if [[ -s "${FLEET_DIR}/known_hosts" ]]; then
