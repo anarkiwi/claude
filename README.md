@@ -1,6 +1,7 @@
 # claude
 
-Containerized Claude Code and its PreToolUse guard hooks.
+Containerized Claude Code, with the shared guard hooks and directives of
+[agent-guards](https://github.com/anarkiwi/agent-guards).
 
 ## Use
 
@@ -20,37 +21,24 @@ read-write host state; config is read-only, and session state (conversations,
 history, memories) is discarded on exit. The container's `/tmp` is host-backed
 at `/scratch/tmp/<name>` (named `claude-<host>-<dir>`) for live inspection, and
 emptied at startup apart from the venv in it. Permission mode defaults to
-`auto` from the image `settings.json`, which wins over the host's, and this
-repo's `CLAUDE.md` is installed as the container's global one. The
+`auto` from the image `settings.json`, which wins over the host's, and
+agent-guards' directives are installed as the container's global `CLAUDE.md`. The
 `claude` binary is fetched into a version-keyed cache under
 `/scratch/tmp/claude-dist`, shared by every host, so a release is downloaded
 once for the fleet. Host-specific extras (`--privileged`, `--gpus`, a CUDA
 base image) are opt-in via `hosts/<hostname>.sh`. ssh trusts only a read-only
 known_hosts of GitHub and the ansible inventory's ssh hosts, with a matching
-ssh_config, both rebuilt by `fleet/known_hosts.py` on every run, so
+ssh_config, both rebuilt by agent-guards' `fleet/known_hosts.py` on every run, so
 `ssh <host>` works without prompts.
 See [docs/container.md](docs/container.md).
 
-## Hooks
+## Hooks, tools and directives
 
-`hooks/` holds PreToolUse guards wired into `settings.json` and installed into
-the image by the `Dockerfile.claude`. Each denies a tool call that would violate
-a coding directive; run their tests with `cd hooks && pytest -n auto`.
-
-| Hook | Blocks |
-| --- | --- |
-| `min_comments.py` | Python docstring descriptions over 3 lines (PEP 257, sections excluded), or consecutive comment lines |
-| `format_check.py` | `git commit` whose content fails `black` (Python) or `clang-format` (C/C++) |
-| `durable_comments.py` | `git commit` whose comments carry a measurement, a percentage, a date, or the story of an earlier version |
-| `worktree_guard.py` | a git worktree outside the repo it belongs to |
-| `docker_mount_guard.py` | `docker run -v` with a missing source under `/scratch` |
-| `wait_guard.py` | wait loops that can hang: `pgrep -f`/`ps` or `gh` polled in a loop, `gh pr checks --watch`, sleeping loops with no `timeout`, `inotifywait` on NFS |
-
-See [docs/hooks.md](docs/hooks.md).
-
-## Tools
-
-`pr-wait <PR> [--merge]` waits for a PR's checks and mergeability, optionally
-merges it, and exits with a code naming the outcome (conflict, failed checks,
-blocked, ...). `waitpid` (util-linux-extra) and `tail --pid` wait on a process.
-See [docs/tools.md](docs/tools.md).
+The PreToolUse and SessionStart guards, `pr-wait`, `fleet/known_hosts.py` and
+the global `CLAUDE.md` come from the pinned
+`ghcr.io/anarkiwi/agent-guards` image named in `Dockerfile.claude`; dependabot
+bumps it. Edit the directives in agent-guards'
+[`directives/AGENTS.md.j2`](https://github.com/anarkiwi/agent-guards/blob/main/directives/AGENTS.md.j2) and the
+guards in its [`guards/`](https://github.com/anarkiwi/agent-guards/tree/main/guards); see its
+[README](https://github.com/anarkiwi/agent-guards#readme). `waitpid` (util-linux-extra) and `tail --pid` wait on a
+process.

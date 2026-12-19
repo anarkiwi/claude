@@ -34,9 +34,9 @@ def ignore_patterns(dockerignore):
 
 
 def test_included_last_match_wins():
-    patterns = ["*", "!hooks/*.py", "hooks/secret.py"]
-    assert included("hooks/a.py", patterns)
-    assert not included("hooks/secret.py", patterns)
+    patterns = ["*", "!conf/*.json", "conf/secret.json"]
+    assert included("conf/a.json", patterns)
+    assert not included("conf/secret.json", patterns)
     assert not included("run.sh", patterns)
 
 

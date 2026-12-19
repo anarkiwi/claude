@@ -5,15 +5,18 @@
 # ownership. The host's ~/.claude credentials are bind-mounted read-write so a
 # login persists; settings and ~/.claude.json are read-only seeds the entrypoint
 # copies to writable paths, so the client recognises the existing authenticated
-# install. The global CLAUDE.md is this repo's, baked into the image. All session state (conversations, history,
-# memories) stays in the container and is discarded on exit. Includes the
-# docker CLI (no daemon), which reaches the host daemon only through run.sh's
-# bind-filtering proxy.
+# install. The guard hooks, pr-wait, the fleet host key scanner and the global
+# CLAUDE.md come from the agent-guards image. All session state (conversations,
+# history, memories) stays in the container and is discarded on exit. Includes
+# the docker CLI (no daemon), which reaches the host daemon only through
+# run.sh's bind-filtering proxy.
 #
 # BASE_IMAGE is overridable per host (hosts/<hostname>.sh, via run.sh) so a
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
+FROM ghcr.io/anarkiwi/agent-guards:0.3.0 AS guards
+
 FROM ${BASE_IMAGE}
 
 # Defaults describe the shared "claude" identity (UID 3001, "sw" group);
@@ -154,33 +157,26 @@ USER ${CONTAINER_USER}
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# Hooks, referenced by settings.json at these absolute paths and run on the
-# system python3. PreToolUse guards: excess comment volume on Python writes,
-# unformatted content or a comment that will go stale on git commit (black,
-# clang-format and pygments, installed above), and a git worktree outside the
-# repo it belongs to, and a hand-written wait loop that can hang. SessionStart: removal of branches and worktrees already
-# merged upstream, after fast-forwarding the default branch.
-# commits.py is the shared git command parsing the Bash guards import by module name, so it keeps its .py name beside them, in
-# their own directory on sys.path.
-COPY --chmod=0755 hooks/min_comments.py /usr/local/bin/min-comments-hook
-COPY --chmod=0755 hooks/format_check.py /usr/local/bin/format-check-hook
-COPY --chmod=0755 hooks/durable_comments.py /usr/local/bin/durable-comments-hook
-COPY --chmod=0755 hooks/worktree_guard.py /usr/local/bin/worktree-guard-hook
-COPY --chmod=0755 hooks/docker_mount_guard.py /usr/local/bin/docker-mount-guard-hook
-COPY --chmod=0755 hooks/wait_guard.py /usr/local/bin/wait-guard-hook
-COPY --chmod=0755 hooks/worktree_prune.py /usr/local/bin/worktree-prune-hook
-COPY --chmod=0644 hooks/commits.py /usr/local/bin/commits.py
+# Guards, pr-wait and fleet/known_hosts.py at the paths agent-guards renders
+# them for; the guards run on the system python3 by shebang, with black,
+# clang-format and pygments installed above.
+COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
+COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/pr-wait
 
-# pr-wait: the sanctioned way to wait on, and optionally merge, a GitHub PR.
-COPY --chmod=0755 tools/pr_wait.py /usr/local/bin/pr-wait
+# Canonical shared settings: this repo's settings.json (auto permission mode,
+# allow list) with the hooks agent-guards renders for claude. The entrypoint
+# overlays the result on the host seed, so it applies without host changes.
+USER root
+COPY --from=guards /usr/local/share/agent-guards/claude/hooks.json /tmp/hooks.json
+COPY settings.json /tmp/settings.json
+RUN jq -s '.[0] * .[1]' /tmp/settings.json /tmp/hooks.json \
+        > /usr/local/share/claude-settings.json \
+    && chmod 0644 /usr/local/share/claude-settings.json \
+    && rm /tmp/settings.json /tmp/hooks.json
+USER ${CONTAINER_USER}
 
-# Canonical shared settings (auto permission mode, allow list, hooks);
-# the entrypoint overlays these on the host seed, so they apply without host
-# changes.
-COPY settings.json /usr/local/share/claude-settings.json
-
-# This repo's coding directives, installed as the container's global CLAUDE.md,
-# so every client gets them from the image rather than from a host file.
-COPY --chown=${UID}:${GID} CLAUDE.md "${HOME_DIR}/.claude/CLAUDE.md"
+# The shared coding directives, installed as the container's global CLAUDE.md.
+COPY --from=guards --chown=${UID}:${GID} \
+    /usr/local/share/agent-guards/claude/CLAUDE.md "${HOME_DIR}/.claude/CLAUDE.md"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

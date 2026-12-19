@@ -69,40 +69,21 @@ version another host is copying into a build.
 ## Build context
 
 The build context is this repo, filtered by a tracked `.dockerignore` that
-excludes everything (`*`) and re-includes only what `Dockerfile.claude` copies:
-`CLAUDE.md`, `entrypoint.sh`, `settings.json` and `hooks/*.py`. Worktrees under
+excludes everything (`*`) and re-includes only what `Dockerfile.claude` copies
+from it: `entrypoint.sh` and `settings.json`. Worktrees under
 `.claude/worktrees/`, `.git` and caches therefore never reach the daemon, with
 nothing generated at build time. A new `COPY` source needs a matching `!` entry.
 
 ## Host keys
 
 On each run, `run.sh` refreshes `~/.ssh/fleet/known_hosts` and
-`~/.ssh/fleet/ssh_config` with `fleet/known_hosts.py` (adding any keys the inventory
-publishes for those hosts in `ssh_known_hosts` beside it), run in the image it has
-just built (which carries `python3-yaml`):
-
-- GitHub's keys, from the `ssh_keys` that `https://api.github.com/meta` publishes.
-- Every ssh host in the `FLEET_GROUP` (default `all`) of the ansible inventory
-  at `FLEET_INVENTORY`. Each host's `ansible_connection`, `ansible_host`,
-  `ansible_host_fallbacks` and `ansible_port` are merged as ansible merges them
-  -- `group_vars` by group depth then name, inline inventory vars, `host_vars`
-  -- reading files and directories alike, skipping vault-encrypted files,
-  `!vault` values and templated ones. Hosts whose connection is not ssh-based
-  (`local`, for instance) are left out. Each remaining host is scanned with
-  `ssh-keyscan` at its `ansible_host` and fallbacks (or `<host>.<DNS_SEARCH>`
-  without one) on its port, and recorded under the inventory name, every
-  address, each resolved IP, and `<host>.<DNS_SEARCH>` where that resolves to
-  the same machine. A non-22 port is written `[name]:port`, as ssh looks it up.
-
-`ssh_config` holds a `Host` block per inventory name whose `ansible_host` or
-port differs from what ssh would use by default, so `ssh numbers` and
-`ssh numbers.vandervecken.com` reach port 2222 exactly as ansible does.
-
-Every address is scanned by its own concurrent `ssh-keyscan`, so a refresh takes
-as long as the slowest host -- in practice the 5 s timeout of one that never
-answers. A host that does not answer keeps its entries from the previous file,
-and each file is replaced by rename, so a failed run leaves the last good one in
-place. All three variables can be set per host in `hosts/<hostname>.sh`.
+`~/.ssh/fleet/ssh_config` with agent-guards' `fleet/known_hosts.py`, run from
+the image it has just built at `/usr/local/lib/agent-guards/fleet/known_hosts.py`
+with the ansible inventory at `FLEET_INVENTORY` mounted read-only. It trusts
+GitHub's published keys and every ssh host in the inventory's `FLEET_GROUP`; see
+agent-guards' [docs/fleet.md](https://github.com/anarkiwi/agent-guards/blob/main/docs/fleet.md) for what is
+scanned and how. `FLEET_INVENTORY`, `FLEET_GROUP` and `DNS_SEARCH` can be set
+per host in `hosts/<hostname>.sh`.
 
 The directory, not the files, is mounted read-only at `/etc/ssh/fleet`, so a
 rename on the host is visible in a running session at once. That lets `run.sh`
@@ -217,16 +198,27 @@ host over ssh (or `docker -H ssh://`) acts as the identity there.
 
 ## Settings
 
-The image's `settings.json` is canonical: the entrypoint merges it over the
-host seed and it wins on conflict, so every container gets `auto` permission
-mode, the shared allow list and the PreToolUse guards (see
-[hooks.md](hooks.md)) regardless of host settings. The `permissions.allow` and
-`hooks.PreToolUse` lists are unioned rather than replaced, so host entries
-survive; host-only keys (e.g. `theme`) pass through untouched.
+The image's `/usr/local/share/claude-settings.json` is canonical: this repo's
+`settings.json` merged at build with the `hooks` of agent-guards'
+`claude/hooks.json`, whose commands are the guards at
+`/usr/local/lib/agent-guards/*.py` (see agent-guards'
+[docs/clients.md](https://github.com/anarkiwi/agent-guards/blob/main/docs/clients.md)). The entrypoint merges it
+over the host seed and it wins on conflict, so every container gets `auto`
+permission mode, the shared allow list and the guards regardless of host
+settings. The `permissions.allow` list and each event's hook list are unioned
+rather than replaced, so host entries survive; host-only keys (e.g. `theme`)
+pass through untouched.
 
-This repo's `CLAUDE.md` is copied into the image as the container's global
-`~/.claude/CLAUDE.md`, so the shared coding directives reach every client from
-version control rather than from a per-host, per-identity file.
+agent-guards' rendered `claude/CLAUDE.md` is copied into the image as the
+container's global `~/.claude/CLAUDE.md`, so the shared coding directives reach
+every client from version control rather than from a per-host, per-identity
+file.
+
+`tools/check-image.sh [IMAGE]` checks a built image against this checkout and
+the pinned agent-guards image: every hook command is executable, the settings
+are `settings.json` plus agent-guards' hooks, `~/.claude/CLAUDE.md` is
+agent-guards' render, `pr-wait` and `fleet/known_hosts.py` run, and
+`format_check.py` denies a commit of unformatted Python.
 
 ## Credentials
 
