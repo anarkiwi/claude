@@ -180,6 +180,16 @@ REPO_NAME="$(basename "$(pwd)")"
 # host's docker ps, and from the containers a session itself starts.
 NAME="claude-${HOST}-${REPO_NAME}"
 
+# The terminal's title is the container name, written here and nowhere else:
+# the client's own title updates are switched off in the image, so a window
+# always says which container it holds, and "(exited)" once it is gone.
+set_title() {
+    if [[ -t 1 ]]; then
+        printf '\033]0;%s\007' "$1"
+    fi
+}
+set_title "${NAME}"
+
 # Resource caps, overridable per host (see below): --pids-limit guards
 # against runaway forks (relevant to the --init/zombie-reaping note further
 # down) and counts threads, so it scales with cores: a parallel test run
@@ -381,6 +391,7 @@ fi
 # workers left behind when claude kills a python multiprocessing pool -- get
 # reaped instead of turning into zombies. Not exec'd, so the trap above stops
 # the docker proxy once the session ends.
+STATUS=0
 docker run --rm -it \
     --name "${NAME}" \
     --init \
@@ -401,4 +412,6 @@ docker run --rm -it \
     -v "${HOME}/.config/gh:${HOME}/.config/gh" \
     -v "${HOME}/.gitconfig:${HOME}/.gitconfig:ro" \
     -w "$(pwd)" \
-    "${IMAGE}" "${RUN_ARGS[@]}"
+    "${IMAGE}" "${RUN_ARGS[@]}" || STATUS=$?
+set_title "${NAME} (exited)"
+exit "${STATUS}"

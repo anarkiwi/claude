@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${1:-claude-code:local}"
 GUARDS="$(awk '/^FROM .* AS guards$/{print $2}' "${ROOT}/Dockerfile.claude")"
-STEPS=7
+STEPS=8
 STEP=0
 FAILED=0
 
@@ -89,6 +89,11 @@ in_image '
     printf "x  =  1\n" >"${repo}/bad.py"
     git -C "${repo}" add bad.py
     ! git -C "${repo}" -c user.name=t -c user.email=t@t commit -qm bad 2>/dev/null' || rc=$?
+result "${rc}"
+
+step "claude leaves the terminal title to run.sh"
+rc=0
+[[ "$(in_image 'printenv CLAUDE_CODE_DISABLE_TERMINAL_TITLE')" == 1 ]] || rc=1
 result "${rc}"
 
 exit "${FAILED}"
