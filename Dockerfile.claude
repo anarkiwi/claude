@@ -121,6 +121,9 @@ ENV OMP_NUM_THREADS=2 \
     NUMBA_NUM_THREADS=2 \
     RAYON_NUM_THREADS=2
 
+# run.sh owns the terminal title (the container name); claude leaves it alone.
+ENV CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
+
 # Native claude install, laid out exactly as claude.ai/install.sh leaves it:
 # the versioned binary under ~/.local/share (outside the mounted ~/.claude),
 # with ~/.local/bin/claude a symlink to it, so the client's own update path
