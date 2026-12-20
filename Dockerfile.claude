@@ -5,7 +5,7 @@
 # ownership. The host's ~/.claude credentials are bind-mounted read-write so a
 # login persists; settings and ~/.claude.json are read-only seeds the entrypoint
 # copies to writable paths, so the client recognises the existing authenticated
-# install. The guard hooks, pr-wait, the fleet host key scanner and the global
+# install. The guard hooks, agent-wait, pr-wait, the fleet host key scanner and the global
 # CLAUDE.md come from the agent-guards image. All session state (conversations,
 # history, memories) stays in the container and is discarded on exit. Includes
 # the docker CLI (no daemon), which reaches the host daemon only through
@@ -15,7 +15,7 @@
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
-FROM ghcr.io/anarkiwi/agent-guards:0.5.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.6.0 AS guards
 
 FROM ${BASE_IMAGE}
 
@@ -157,11 +157,11 @@ USER ${CONTAINER_USER}
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# Guards, pr-wait and fleet/known_hosts.py at the paths agent-guards renders
+# Guards, agent-wait, pr-wait and fleet/known_hosts.py at the paths agent-guards renders
 # them for; the guards run on the system python3 by shebang, with black,
 # clang-format and pygments installed above.
 COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
-COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/pr-wait
+COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/
 
 # Canonical shared settings: this repo's settings.json (auto permission mode,
 # allow list) with the hooks agent-guards renders for claude. The entrypoint

@@ -222,7 +222,7 @@ file.
 `tools/check-image.sh [IMAGE]` checks a built image against this checkout and
 the pinned agent-guards image: every hook command is executable, the settings
 are `settings.json` plus agent-guards' hooks, `~/.claude/CLAUDE.md` is
-agent-guards' render, `pr-wait` and `fleet/known_hosts.py` run, and
+agent-guards' render, `agent-wait`, `pr-wait` and `fleet/known_hosts.py` run, and
 `format_check.py` denies a commit of unformatted Python.
 
 ## Credentials

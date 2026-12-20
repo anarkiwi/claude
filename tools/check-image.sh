@@ -55,9 +55,9 @@ rc=0
 [[ "$(in_image 'cat ~/.claude/CLAUDE.md')" == "${guard_md}" ]] || rc=1
 result "${rc}"
 
-step "pr-wait --help"
+step "pr-wait and agent-wait --help"
 rc=0
-in_image 'pr-wait --help' >/dev/null || rc=$?
+in_image 'pr-wait --help && agent-wait --help' >/dev/null || rc=$?
 result "${rc}"
 
 step "fleet/known_hosts.py --help on python3"
