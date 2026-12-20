@@ -34,7 +34,7 @@ See [docs/container.md](docs/container.md).
 
 ## Hooks, tools and directives
 
-The PreToolUse and SessionStart guards, `pr-wait`, `fleet/known_hosts.py` and
+The PreToolUse and SessionStart guards, `agent-wait`, `pr-wait`, `fleet/known_hosts.py` and
 the global `CLAUDE.md` come from the pinned
 `ghcr.io/anarkiwi/agent-guards` image named in `Dockerfile.claude`; dependabot
 bumps it. Edit the directives in agent-guards'
