@@ -15,7 +15,7 @@
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
-FROM ghcr.io/anarkiwi/agent-guards:0.7.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.8.0 AS guards
 
 FROM ${BASE_IMAGE}
 
