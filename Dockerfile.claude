@@ -15,7 +15,7 @@
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
-FROM ghcr.io/anarkiwi/agent-guards:0.6.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.7.0 AS guards
 
 FROM ${BASE_IMAGE}
 
@@ -166,8 +166,9 @@ COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/b
 # Canonical shared settings: this repo's settings.json (auto permission mode,
 # allow list) with the hooks agent-guards renders for claude. The entrypoint
 # overlays the result on the host seed, so it applies without host changes.
-# Every git commit in the container, however it is started, also runs the
-# agent-guards pre-commit hook on what it actually records.
+# Every git commit or ref update in the container, however it is started,
+# also runs the agent-guards hooks on what it records, and git on PATH is the
+# agent-guards wrapper that keeps those hooks in place.
 USER root
 COPY --from=guards /usr/local/share/agent-guards/claude/hooks.json /tmp/hooks.json
 COPY settings.json /tmp/settings.json
@@ -175,7 +176,9 @@ RUN jq -s '.[0] * .[1]' /tmp/settings.json /tmp/hooks.json \
         > /usr/local/share/claude-settings.json \
     && chmod 0644 /usr/local/share/claude-settings.json \
     && rm /tmp/settings.json /tmp/hooks.json \
-    && git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks
+    && git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks \
+    && ln -sf /usr/local/lib/agent-guards/git-wrapper /usr/local/bin/git \
+    && python3 -m compileall -q /usr/local/lib/agent-guards
 USER ${CONTAINER_USER}
 
 # The shared coding directives, installed as the container's global CLAUDE.md.
