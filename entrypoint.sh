@@ -77,8 +77,8 @@ source "${VENV}/bin/activate"
 # headers and pkg-config the image carries. One interpreter start decides, so a
 # venv that already has them costs no index round trip, and a single pip call
 # resolves them together when it doesn't.
-if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel' 2>/dev/null; then
-    pip install --quiet setuptools wheel numpy scipy scikit-learn
+if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' 2>/dev/null; then
+    pip install --quiet setuptools wheel numpy scipy scikit-learn pylint pysayme
 fi
 
 # Install userspace tooling for whichever host devices are visible in the

@@ -1,0 +1,39 @@
+name: Merge tested agent-guards updates
+on:
+  workflow_run:
+    workflows: [lint]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+  actions: read
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/docker/') &&
+      contains(github.event.workflow_run.head_branch, 'agent-guards')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: anarkiwi/agent-guards
+          ref: e569607eb13d37c532aabc76d359aba25406bf5c
+          persist-credentials: false
+      - name: Verify and merge the tested pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TESTED/pulls" \
+            --jq '.[] | select(.state == "open" and .user.login == "dependabot[bot]") | .number')
+          [[ -n "$pr" ]] || exit 0
+          [[ "$pr" =~ ^[0-9]+$ ]]
+          python3 tools/agent_wait.py pr "$pr" -R "$GITHUB_REPOSITORY" --merge --guard-update "$TESTED"
