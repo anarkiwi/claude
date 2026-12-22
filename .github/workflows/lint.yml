@@ -38,7 +38,7 @@ jobs:
       - run: pip install black pytest pytest-xdist pytest-cov pylint
       - run: black --check .
       - run: pylint ./*.py
-      - run: pytest -n auto --cov=test_build_context --cov-fail-under=85
+      - run: pytest -n auto --dist=worksteal --cov=test_build_context --cov-fail-under=85
 
   comments:
     runs-on: ubuntu-latest
