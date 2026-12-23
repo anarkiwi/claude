@@ -18,7 +18,7 @@ ARG BASE_IMAGE=ubuntu:24.04
 FROM rust:1.100-slim-bookworm AS rust-tools
 RUN rustup component add rustfmt clippy
 
-FROM ghcr.io/anarkiwi/agent-guards:0.18.0 AS guards
+FROM ghcr.io/anarkiwi/agent-guards:0.19.0 AS guards
 
 FROM ${BASE_IMAGE}
 
@@ -159,6 +159,17 @@ RUN printf '%s\n' \
         'UpdateHostKeys no' \
         > /etc/ssh/ssh_config.d/10-known-hosts.conf \
     && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) arch=x86_64; sha=244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd ;; \
+        arm64) arch=arm64; sha=e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950 ;; \
+        *) exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 3 "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_${arch}.tar.gz" -o /tmp/act.tar.gz \
+    && echo "$sha  /tmp/act.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/act.tar.gz -C /usr/local/bin act \
+    && rm /tmp/act.tar.gz
+
 USER ${CONTAINER_USER}
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -171,7 +182,8 @@ RUN cargo fmt --version && cargo clippy --version
 # them for; the guards run on the system python3 by shebang, with black,
 # clang-format and pygments installed above.
 COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
-COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/
+COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/agent-ci /usr/local/bin/
+RUN agent-ci -h && act --version
 
 # Canonical shared settings: this repo's settings.json (auto permission mode,
 # allow list) with the hooks agent-guards renders for claude. The entrypoint
