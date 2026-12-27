@@ -226,6 +226,34 @@ if [[ -f "${HOST_CONFIG}" ]]; then
     source "${HOST_CONFIG}"
 fi
 
+# SHARED BUILDER: a host that names one (AGENT_BUILDER in its hosts file) hands
+# the session that buildx builder as its default: the identity's own definition
+# of it, the client certificates it names, the group that reads their key, and
+# each endpoint at the address this host resolves it to. AGENT_BUILDER and
+# AGENT_BUILD_REGISTRY are what agent-guards' build guard keys on.
+BUILDER_ARGS=()
+BUILDER_INSTANCE="${HOME}/.docker/buildx/instances/${AGENT_BUILDER:-}"
+if [[ -n "${AGENT_BUILDER:-}" && ! -f "${BUILDER_INSTANCE}" ]]; then
+    echo "!! no buildx builder ${AGENT_BUILDER} for ${USER}: builds stay on this host's daemon" >&2
+elif [[ -n "${AGENT_BUILDER:-}" ]]; then
+    BUILDER_ARGS+=(-e "AGENT_BUILDER=${AGENT_BUILDER}" -e "BUILDX_BUILDER=${AGENT_BUILDER}"
+        -v "${BUILDER_INSTANCE}:/run/agent-builder/instance:ro")
+    if [[ -n "${AGENT_BUILD_REGISTRY:-}" ]]; then
+        BUILDER_ARGS+=(-e "AGENT_BUILD_REGISTRY=${AGENT_BUILD_REGISTRY}")
+    fi
+    while IFS= read -r key; do
+        BUILDER_ARGS+=(-v "$(dirname "${key}"):$(dirname "${key}"):ro"
+            --group-add "$(stat -c %g "${key}")")
+    done < <(jq -r '.Nodes[].DriverOpts.key // empty' "${BUILDER_INSTANCE}" | sort -u)
+    while IFS= read -r endpoint; do
+        address="$(getent hosts "${endpoint}" | awk 'NR==1 {print $1}')"
+        if [[ -n "${address}" ]]; then
+            BUILDER_ARGS+=(--add-host "${endpoint}:${address}")
+        fi
+    done < <(jq -r '.Nodes[].Endpoint' "${BUILDER_INSTANCE}" |
+        sed -E 's#^[a-z]+://##; s#:[0-9]+$##' | sort -u)
+fi
+
 # Always rebuild so the image tracks the latest claude and container identity.
 docker build \
     --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
@@ -399,6 +427,7 @@ docker run --rm -it \
     --memory "${MEMORY_LIMIT}" \
     --dns-search "${DNS_SEARCH}" \
     "${HOST_DOCKER_ARGS[@]}" \
+    "${BUILDER_ARGS[@]}" \
     -v "/scratch/tmp/${NAME}:/tmp" \
     -v /scratch:/scratch \
     -v "${PROXY_DIR}:/run/docker-proxy" \

@@ -20,6 +20,13 @@ if [[ -f "${SEED}" ]]; then
     cp "${SEED}" "${DEST}"
 fi
 
+# The host's definition of the shared builder, copied so buildx can keep its
+# own state beside it.
+BUILDER_SEED=/run/agent-builder/instance
+if [[ -n "${AGENT_BUILDER:-}" && -f "${BUILDER_SEED}" ]]; then
+    install -D -m 0600 "${BUILDER_SEED}" "${HOME}/.docker/buildx/instances/${AGENT_BUILDER}"
+fi
+
 # Seed the writable settings.json from the host (or {} if absent), then overlay
 # the image's canonical settings, which win: that is what enables auto
 # permission mode and the hooks without depending on host settings. The allow

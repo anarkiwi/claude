@@ -196,6 +196,25 @@ followed by the daemon; nor does it restrict `--privileged`, devices or host
 namespaces. It does not cover remote hosts either: a session that reaches the
 host over ssh (or `docker -H ssh://`) acts as the identity there.
 
+## Shared builder
+
+A host whose `hosts/<hostname>.sh` sets `AGENT_BUILDER` gives the session that
+buildx builder as its default (`BUILDX_BUILDER`), so image builds run on the
+fleet's build servers and not on the host's daemon. `run.sh` passes in:
+
+- the identity's definition of the builder
+  (`~/.docker/buildx/instances/<name>`), read-only; the entrypoint copies it
+  into the container's own buildx state;
+- the directory of each client key the definition names, read-only, and the
+  group that owns the key;
+- each endpoint's name at the address the host resolves it to, so a host on a
+  faster network to a build server keeps using it.
+
+`AGENT_BUILDER`, and `AGENT_BUILD_REGISTRY` where the host sets it, are exported
+to the session: agent-guards' build guard denies a build that names another
+builder, keeps its result in a local daemon, or tags it outside that registry.
+An identity with no such builder gets a warning and builds as before.
+
 ## Settings
 
 The image's `/usr/local/share/claude-settings.json` is canonical: this repo's
