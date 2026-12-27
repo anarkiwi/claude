@@ -196,6 +196,23 @@ followed by the daemon; nor does it restrict `--privileged`, devices or host
 namespaces. It does not cover remote hosts either: a session that reaches the
 host over ssh (or `docker -H ssh://`) acts as the identity there.
 
+## Remote builder
+
+`run.sh` hands the session the identity's remote buildx builder, `finf-agent`
+unless `AGENT_BUILDER` (environment or `hosts/<hostname>.sh`) names another, an
+empty value passing none. It runs agent-guards' `fleet/builder.py` from the
+image it has just built (0.22.0 or later), which passes in the builder
+definition, its TLS directories, the client key's group and each endpoint's
+address as the host resolves it; the entrypoint writes the definition into the
+container's buildx state. An identity or image without it is unaffected.
+
+The default builder is unchanged: build on the remote one with
+
+    docker buildx build --builder finf-agent ...
+
+or set `BUILDX_BUILDER=finf-agent`. A result is loaded into the host daemon
+only with `--load`. `tools/check-builder.sh` checks the hand-off.
+
 ## Settings
 
 The image's `/usr/local/share/claude-settings.json` is canonical: this repo's
