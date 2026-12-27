@@ -31,6 +31,6 @@ HOST_DOCKER_ARGS+=(
 
 # The fleet's shared buildx builder and the registry its builds push to.
 # shellcheck disable=SC2034  # read by run.sh, which sources this file
-AGENT_BUILDER=finf
+AGENT_BUILDER=finf-agent
 # shellcheck disable=SC2034
 AGENT_BUILD_REGISTRY=tactira-registry:5002
