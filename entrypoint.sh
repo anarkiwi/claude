@@ -11,6 +11,12 @@ set -euo pipefail
 # spawns, so writes stay group-writable for the shared "sw" group.
 umask 002
 
+# The builder run.sh passed in, written where buildx reads it.
+BUILDER=/usr/local/lib/agent-guards/fleet/builder.py
+if [[ -x "${BUILDER}" ]]; then
+    "${BUILDER}" seed
+fi
+
 SEED="${HOME}/.claude.json.seed"
 DEST="${HOME}/.claude.json"
 

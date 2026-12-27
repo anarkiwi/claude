@@ -39,6 +39,7 @@ jobs:
       - run: black --check .
       - run: pylint ./*.py
       - run: pytest -n auto --dist=worksteal --cov=test_build_context --cov-fail-under=85
+      - run: ./check-builder.sh
 
   comments:
     runs-on: ubuntu-latest

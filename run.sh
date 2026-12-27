@@ -238,6 +238,16 @@ docker build \
     --build-context "claude-dist=${CLAUDE_CACHE}/${CLAUDE_VERSION}" \
     -t "${IMAGE}" -f "${SCRIPT_DIR}/Dockerfile.claude" "${SCRIPT_DIR}"
 
+# BUILDER: the identity's remote buildx builder (AGENT_BUILDER, default
+# finf-agent) as docker run options, from agent-guards' fleet/builder.py in the
+# image just built; none where the identity has no such builder. -I keeps the
+# host's python from importing out of the project directory.
+BUILDER_ARGS=()
+mapfile -d '' BUILDER_ARGS < <(
+    docker run --rm --network none --entrypoint cat "${IMAGE}" \
+        /usr/local/lib/agent-guards/fleet/builder.py 2>/dev/null |
+        python3 -I - args ${AGENT_BUILDER+"${AGENT_BUILDER}"})
+
 # Every session is a Remote Control session under NAME; arguments are passed to
 # claude after it (e.g. --resume <id>). Supplying --remote-control (or --rc)
 # yourself replaces the default.
@@ -399,6 +409,7 @@ docker run --rm -it \
     --memory "${MEMORY_LIMIT}" \
     --dns-search "${DNS_SEARCH}" \
     "${HOST_DOCKER_ARGS[@]}" \
+    "${BUILDER_ARGS[@]}" \
     -v "/scratch/tmp/${NAME}:/tmp" \
     -v /scratch:/scratch \
     -v "${PROXY_DIR}:/run/docker-proxy" \
