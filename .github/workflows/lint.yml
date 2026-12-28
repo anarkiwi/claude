@@ -58,3 +58,13 @@ jobs:
           docker cp "${container}:/usr/local/lib/agent-guards" "${RUNNER_TEMP}/guards"
           docker rm "${container}"
           python3 "${RUNNER_TEMP}/guards/durable_comments.py" $(git ls-files)
+
+  ci:
+    if: always()
+    needs: [hadolint, shellcheck, build-context, comments]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
