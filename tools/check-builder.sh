@@ -13,7 +13,7 @@ if [[ "${1:-}" != --inside ]]; then
         python:3.12-slim bash /repo/tools/check-builder.sh --inside
 fi
 
-STEPS=4
+STEPS=8
 step() { printf '[%d/%d] %s\n' "$1" "${STEPS}" "$2"; }
 fail() {
     echo "!! $1" >&2
@@ -27,9 +27,21 @@ useradd -m -u 3001 -g sw claude
 cat >/usr/local/bin/docker <<'STUB'
 #!/usr/local/bin/python3
 import os, socket, sys
+from pathlib import Path
 
 argv = sys.argv[1:]
-if "cat" in argv:
+image = Path("/tmp/image")
+if argv[:2] == ["image", "inspect"]:
+    print(image.read_text() if image.exists() else "")
+elif argv[0] == "build":
+    assert "--pull" in argv
+    labels = [a.split("=",1)[1] for a in argv if a.startswith("io.anarkiwi.agent.")]
+    with open("/tmp/builds", "a", encoding="utf-8") as log:
+        log.write(argv[argv.index("-t")+1] + "\n")
+    digest = "sha256:" + labels[0]
+    image.write_text(" ".join([digest, *labels]))
+    Path(argv[argv.index("--iidfile")+1]).write_text(digest)
+elif "cat" in argv:
     if not os.path.exists("/tmp/builder.py"):
         sys.exit("cat: no such file")
     sys.stdout.write(open("/tmp/builder.py", encoding="utf-8").read())
@@ -82,11 +94,48 @@ step 3 "AGENT_BUILDER names another builder, or none"
 has "$(session AGENT_BUILDER=other)" 'BUILDER_STUB=["args", "other"]' || fail "name not passed"
 has "$(session AGENT_BUILDER=)" 'BUILDER_STUB=["args", ""]' || fail "empty name not passed"
 
-step 4 "the entrypoint seeds the builder"
+step 4 "unchanged launches pin the same image ID and build only once"
+[[ $(cat /tmp/builds) == claude-code:local-claude ]] || fail "unexpected builds"
+has "${args}" "$(cut -d' ' -f1 /tmp/image)" || fail "session did not use image ID"
+session AGENT_REBUILD=1 AGENT_TIMING=1 >/dev/null
+grep -q 'image: .* ms' /tmp/run.log || fail "missing timing"
+session AGENT_REFRESH_HOURS=0 >/dev/null
+sed -i 's/ [0-9]*$/ 1/' /tmp/image
+session >/dev/null
+[[ $(wc -l </tmp/builds) -eq 4 ]] || fail "force or expired rebuild skipped"
+
+step 5 "changes in the client, base and build inputs invalidate reuse"
+for platform in linux-x64 linux-arm64; do
+    echo changed >"/scratch/tmp/claude-dist/${platform}/1.2.3/claude"
+done
+session >/dev/null
+session BASE_IMAGE=ubuntu:custom >/dev/null
+session BASE_IMAGE=ubuntu:custom AGENT_BASE="example@$(cut -d' ' -f1 /tmp/image)" >/dev/null
+[[ $(wc -l </tmp/builds) -eq 7 ]] || fail "stale client or base reused"
+
+step 6 "the entrypoint seeds the builder"
 install -d /usr/local/lib/agent-guards/fleet
 printf '#!/bin/sh\necho "$@" >/tmp/seeded\n' >/usr/local/lib/agent-guards/fleet/builder.py
 chmod +x /usr/local/lib/agent-guards/fleet/builder.py
 # The rest of the entrypoint needs the built image, so only its start is run.
 runuser -u claude -- env HOME=/home/claude timeout 60 /repo/entrypoint.sh >/tmp/run.log 2>&1 || true
 [[ "$(cat /tmp/seeded)" == seed ]] || fail "entrypoint.sh did not seed the builder"
-echo ">> builder hand-off ok"
+step 7 "an offline overlay inherits image packages and accepts local installs"
+python3 -m venv /opt/agent-venv
+install -d /opt/agent-tools
+sed '1c#!/tmp/venv/bin/python' /opt/agent-venv/bin/pip >/opt/agent-tools/pip
+chmod +x /opt/agent-tools/pip
+overlay_test() {
+    runuser -u claude -- bash -euc "source /repo/overlay.sh; $1"
+}
+overlay_test 'python -c "import pip; assert pip.__file__.startswith(\"/opt/agent-venv/\")"'
+overlay_test 'pip install --no-index --ignore-installed /usr/local/lib/python*/ensurepip/_bundled/pip-*.whl'
+
+step 8 "session packages survive restarts and dangling interpreter repairs"
+local_import='python -c "import pip; assert pip.__file__.startswith(\"/tmp/venv/\")"'
+overlay_test "${local_import}"
+ln -sfn /missing /tmp/venv/bin/python3
+overlay_test "${local_import}"
+rm /tmp/venv/bin/python
+overlay_test "${local_import}"
+echo ">> launcher checks passed"

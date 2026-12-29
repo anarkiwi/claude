@@ -34,6 +34,24 @@ disappears from `id -Gn`), and hadolint flags it either way (DL3066, ignored
 in `.hadolint.yaml`) since it can't statically verify a build-arg value is
 numeric.
 
+## Image reuse
+
+Each identity uses `claude-code:local-<user>` by default. `IMAGE` overrides
+the tag. The launcher checks the Claude release on every run and reuses the
+local image ID when the build inputs and platform match its labels. The
+inputs include the Dockerfile, build context files, client checksum,
+identity, home path, Docker group and base images. The SHA-256 sidecar in
+the shared release cache avoids rereading the binary on each launch.
+
+`AGENT_REFRESH_HOURS` defaults to 24. On expiry, a cache miss, or
+`AGENT_REBUILD=1`, the launcher runs `docker build --pull` with normal
+layer caching. Use `AGENT_REFRESH_HOURS=0` for a build on every launch.
+`AGENT_TIMING=1` reports launcher phases and entrypoint time on stderr.
+
+The `agent-base` target builds the common toolchain on the host's
+`BASE_IMAGE`. Set `AGENT_BASE=registry/repository@sha256:<digest>` to use
+a published toolchain instead. Select a matching CUDA variant on GPU hosts.
+
 ## Claude binary cache
 
 The `claude` binary is ~300MB and a new release ships most days, so where it
@@ -70,9 +88,9 @@ version another host is copying into a build.
 
 The build context is this repo, filtered by a tracked `.dockerignore` that
 excludes everything (`*`) and re-includes only what `Dockerfile.claude` copies
-from it: `entrypoint.sh` and `settings.json`. Worktrees under
+from it: `entrypoint.sh`, `overlay.sh` and `settings.json`. Worktrees under
 `.claude/worktrees/`, `.git` and caches therefore never reach the daemon, with
-nothing generated at build time. A new `COPY` source needs a matching `!` entry.
+nothing generated at build time. Add each new local `COPY` source to both the allowlist and `IMAGE_FILES` in `run.sh`.
 
 ## Host keys
 
@@ -124,25 +142,12 @@ All host-side sources are the invoking identity's `$HOME`.
   `docker exec`. The entrypoint empties it at startup, apart from `venv`
   below, so a session never inherits the previous one's scratch, and the last
   session's files stay readable until the next run.
-- `/tmp/venv` — the venv, inside the `/tmp` mount and the one name the
-  startup wipe skips. The entrypoint creates it once and reuses it across
-  restarts, recreating it (`--clear`)
-  whenever `/tmp/venv/bin/python` does not run — an empty mount on a container
-  name's first run, a half-written venv, or a dangling symlink after a base
-  image change all land on the same test. It then ensures `numpy`, `scipy`,
-  `scikit-learn`, `setuptools` and `wheel` are importable, installing them in
-  one `pip` call only when they are not, so a warm venv costs one interpreter
-  start and no index round trip. `setuptools` and `wheel` are explicit because
-  python3.12's `ensurepip` provides neither, leaving a fresh venv unable to
-  build an sdist; the image carries the rest of that path —
-  `build-essential`, `python3-dev`, `pkg-config` and `gfortran`, plus
-  `libusb-1.0-0-dev`, `libudev-dev`, `libhidapi-dev` and `libftdi1-dev` for the
-  USB bindings (`pyusb`, `pyftdi`, `hidapi`) the bench rigs need — since those
-  are the pieces `pip` cannot supply for itself, while `cmake`, `ninja` and
-  `meson` are wheels a PEP 517 backend pulls in on its own. The USB libraries
-  are image-wide rather than device-conditional like `usbutils` below: a
-  binding is built against the headers whether or not a device is attached,
-  and the container's `/dev` snapshot misses anything plugged in later.
+- `/tmp/venv` holds session-installed packages across restarts. The
+  entrypoint repairs missing or dangling interpreter links in place. The
+  overlay's site-packages precede the read-only `/opt/agent-venv`, which
+  supplies pip, setuptools, wheel, NumPy, SciPy, scikit-learn, pylint and
+  pysayme. Image console scripts in `/opt/agent-tools` use the session
+  interpreter. Local installs and upgrades stay in the overlay.
 
 `.credentials.json` is the only read-write host state, so a fresh login sticks;
 config is read-only. Session state — conversations, history, memories — lives
@@ -344,12 +349,9 @@ unchanged on the CUDA image, which is itself derived from `ubuntu:24.04`.
 
 ## Device packages and permissions
 
-`Dockerfile.claude` deliberately keeps its `apt-get update` lists (hadolint
-DL3009 is ignored for this reason) so the entrypoint can `apt-get install`
-device-support packages at container start without a network round-trip:
-`alsa-utils` for `/dev/snd`, `v4l-utils` for `/dev/video0`, `usbutils` for
-`/dev/bus/usb`. It also `chmod`s any bind-mounted device paths so the
-container user can access them without `sudo`.
+The image includes `alsa-utils`, `v4l-utils` and `usbutils`, along with the
+USB development headers. The entrypoint grants access to visible audio,
+video, serial and USB device nodes.
 
 ## Zombie processes
 
@@ -383,6 +385,4 @@ is not proxy-cacheable.
 
 Run time: `run.sh` bind-mounts the host's apt proxy/cache config read-only,
 if present (`/etc/apt/apt.conf.d/*proxy*`, `/etc/apt/apt.conf`), the same way
-it mounts `/etc/pip.conf` for pip, so the runtime `apt-get install` in
-`entrypoint.sh` (see [Device packages](#device-packages-and-permissions))
-goes through the same proxy as the host.
+it mounts `/etc/pip.conf` for pip. Both apply to interactive installs.

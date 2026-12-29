@@ -5,6 +5,7 @@
 # read-only; we copy it to a writable in-container path so session writes stay
 # ephemeral and never touch the host file.
 set -euo pipefail
+started=${EPOCHREALTIME/./}
 
 # claude is exec'd directly rather than from a login shell, so the image's
 # profile.d umask never runs: set it here for the session and everything it
@@ -59,51 +60,13 @@ install -d -m 0700 "${MEMORY_DIR}"
 # one: empty it here instead, so only the live session's state is ever present.
 # mindepth 1 keeps the mount point itself; the venv below is the one thing in
 # there meant to outlive a session, so it is excluded; sudo covers root-owned
-# leftovers (e.g. from the apt-get below), which would otherwise fail under
+# leftovers that would fail under
 # set -e.
 sudo find /tmp -mindepth 1 -maxdepth 1 ! -name venv -exec rm -rf {} +
 
-# The venv is the one piece of host-persisted runtime state, inside the /tmp
-# mount but exempt from the wipe above: create it once and activate it, so
-# installed packages survive restarts. The test is whether its interpreter runs,
-# which is the one condition that matters and covers every way the mount can
-# arrive unusable -- empty on a container name's first run, half-written by a
-# run that died mid-create, or left with a dangling symlink by a base image
-# whose python3 moved. --clear, so repairing a broken venv doesn't mean
-# building on top of its wreckage.
-VENV="/tmp/venv"
-if ! "${VENV}/bin/python" -c '' 2>/dev/null; then
-    python3 -m venv --clear "${VENV}"
-fi
 # shellcheck disable=SC1091
-source "${VENV}/bin/activate"
+source /usr/local/bin/overlay.sh
 
-# The numeric stack, and a venv that can build an sdist: setuptools and wheel,
-# because python3.12's ensurepip supplies neither, next to the compiler,
-# headers and pkg-config the image carries. One interpreter start decides, so a
-# venv that already has them costs no index round trip, and a single pip call
-# resolves them together when it doesn't.
-if ! python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' 2>/dev/null; then
-    pip install --quiet setuptools wheel numpy scipy scikit-learn pylint pysayme
-fi
-
-# Install userspace tooling for whichever host devices are visible in the
-# container (on a --privileged host config that is the host's whole /dev; see
-# hosts/), then open up their permissions so using them doesn't need sudo.
-# The apt lists cached at build time (Dockerfile.claude keeps them) make this
-# apt-get install work without a prior apt-get update.
-declare -A DEVICE_PACKAGES=(
-    [/dev/snd]=alsa-utils
-    [/dev/video0]=v4l-utils
-    [/dev/bus/usb]=usbutils
-)
-DEVICE_PKGS=()
-for dev in "${!DEVICE_PACKAGES[@]}"; do
-    [[ -e "${dev}" ]] && DEVICE_PKGS+=("${DEVICE_PACKAGES[${dev}]}")
-done
-if [[ ${#DEVICE_PKGS[@]} -gt 0 ]]; then
-    sudo apt-get install -y --no-install-recommends "${DEVICE_PKGS[@]}"
-fi
 # The tty entry is a glob: the CDC node's index follows enumeration order, so a
 # device that was replugged (or that shares the host with another CDC gadget)
 # comes back as ttyACM1 and up. A glob that matches nothing stays literal and
@@ -116,4 +79,7 @@ for dev in /dev/snd /dev/video0 /dev/ttyACM* /dev/bus/usb; do
     fi
 done
 
+if [[ ${AGENT_TIMING:-0} == 1 ]]; then
+    printf '>> entrypoint: %d ms\n' "$(((${EPOCHREALTIME/./} - started) / 1000))" >&2
+fi
 exec claude "$@"

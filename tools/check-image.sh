@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Check a built claude image against this checkout and the agent-guards image
 # Dockerfile.claude pins: settings, hooks, directives, tools and a live guard.
-# Usage: tools/check-image.sh [IMAGE]   (default claude-code:local)
+# Usage: tools/check-image.sh [IMAGE]   (default claude-code:local-<user>)
 # The quoted scripts run in the image, so their expansions are meant literally.
 # shellcheck disable=SC2016
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="${1:-claude-code:local}"
+IMAGE="${1:-claude-code:local-$(id -un)}"
 GUARDS="$(awk '/^FROM .* AS guards$/{print $2}' "${ROOT}/Dockerfile.claude")"
-STEPS=8
+STEPS=9
 STEP=0
 FAILED=0
 
@@ -94,6 +94,16 @@ result "${rc}"
 step "claude leaves the terminal title to run.sh"
 rc=0
 [[ "$(in_image 'printenv CLAUDE_CODE_DISABLE_TERMINAL_TITLE')" == 1 ]] || rc=1
+result "${rc}"
+
+step "session Python and device tools work offline"
+rc=0
+docker run --rm --network none --entrypoint bash "${IMAGE}" -euc '
+    source /usr/local/bin/overlay.sh
+    [[ ! -w /opt/agent-venv/bin && -w "${VIRTUAL_ENV}/bin" ]]
+    command -v aplay v4l2-ctl lsusb
+    python -c "import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme"
+    pip --version && pylint --version' >/dev/null || rc=$?
 result "${rc}"
 
 exit "${FAILED}"

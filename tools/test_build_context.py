@@ -3,6 +3,7 @@
 import fnmatch
 import pathlib
 import re
+import shlex
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -57,3 +58,11 @@ def test_every_copy_source_reaches_build_context():
     assert not missing, f"add to .dockerignore: {missing}"
     for source in sources:
         assert (ROOT / source).is_file(), source
+
+
+def test_image_reuse_tracks_every_local_copy():
+    launcher = (ROOT / "run.sh").read_text(encoding="utf-8")
+    image_files = re.search(r"^IMAGE_FILES=\(([^)]*)\)", launcher, re.MULTILINE)
+    assert image_files
+    inputs = set(shlex.split(image_files.group(1)))
+    assert inputs == {".dockerignore", *copy_sources(ROOT / "Dockerfile.claude")}
