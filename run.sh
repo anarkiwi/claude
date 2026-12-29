@@ -25,6 +25,9 @@ set -euo pipefail
 # Dockerfile happens to sit in the caller's cwd.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# shellcheck source=launcher.sh
+source "${SCRIPT_DIR}/launcher.sh"
+
 # The container identity is the invoking user, and only the shared identities
 # qualify: they exist with the same UID/GID on every host, so SSH keys,
 # credentials and file ownership follow the account rather than the machine.
@@ -42,7 +45,7 @@ CONTAINER_UID="$(id -u)"
 # writable by the other.
 CONTAINER_GID="$(getent group sw | cut -d: -f3)"
 
-IMAGE="${IMAGE:-claude-code:local}"
+IMAGE="${IMAGE:-claude-code:local-${CONTAINER_USER}}"
 DOCKER_GID="$(getent group docker | cut -d: -f3)"
 
 # Seed the host's top-level ~/.claude.json read-only so the client recognises
@@ -144,6 +147,7 @@ if [[ ! -x "${CLAUDE_CACHE}/${CLAUDE_VERSION}/claude" ]]; then
             curl -fsSL --retry 3 -o "${STAGE}/claude" \
                 "${CLAUDE_RELEASES}/${CLAUDE_VERSION}/${CLAUDE_PLATFORM}/claude"
             echo "${SHA}  ${STAGE}/claude" | sha256sum -c - >/dev/null
+            printf '%s\n' "${SHA}" >"${STAGE}/sha256"
             chmod 0755 "${STAGE}/claude"
             # Group-writable so the prune below works whichever identity
             # fetched the version being removed.
@@ -171,6 +175,22 @@ if [[ ! -x "${CLAUDE_CACHE}/${CLAUDE_VERSION}/claude" ]]; then
         fi
     ) 9>"${LOCK}"
 fi
+
+DIST="${CLAUDE_CACHE}/${CLAUDE_VERSION}"
+SHA=
+if [[ -f "${DIST}/sha256" && ! "${DIST}/claude" -nt "${DIST}/sha256" ]]; then
+    SHA=$(<"${DIST}/sha256")
+fi
+if [[ ! ${SHA} =~ ^[a-f0-9]{64}$ ]]; then
+    SHA=$(sha256sum "${DIST}/claude")
+    SHA=${SHA%% *}
+    if marker=$(mktemp "${DIST}/.sha256.XXXXXXXX" 2>/dev/null); then
+        printf '%s\n' "${SHA}" >"${marker}"
+        chmod 0644 "${marker}"
+        mv -fT "${marker}" "${DIST}/sha256"
+    fi
+fi
+agent_phase "Claude release"
 
 HOST="$(hostname -s)"
 REPO_NAME="$(basename "$(pwd)")"
@@ -226,8 +246,15 @@ if [[ -f "${HOST_CONFIG}" ]]; then
     source "${HOST_CONFIG}"
 fi
 
-# Always rebuild so the image tracks the latest claude and container identity.
-docker build \
+AGENT_BASE=${AGENT_BASE:-agent-base}
+if [[ ${AGENT_BASE} != agent-base && ! ${AGENT_BASE} =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]; then
+    echo '!! AGENT_BASE must be a digest-pinned image' >&2
+    exit 1
+fi
+# shellcheck disable=SC2034
+IMAGE_FILES=(entrypoint.sh overlay.sh settings.json .dockerignore)
+agent_image "${IMAGE}" Dockerfile.claude "${CLAUDE_PLATFORM}:${SHA}" \
+    --build-arg "AGENT_BASE=${AGENT_BASE}" \
     --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
     --build-arg "CONTAINER_USER=${CONTAINER_USER}" \
     --build-arg "UID=${CONTAINER_UID}" \
@@ -235,8 +262,8 @@ docker build \
     --build-arg "DOCKER_GID=${DOCKER_GID}" \
     --build-arg "HOME_DIR=${HOME}" \
     --build-arg "CLAUDE_VERSION=${CLAUDE_VERSION}" \
-    --build-context "claude-dist=${CLAUDE_CACHE}/${CLAUDE_VERSION}" \
-    -t "${IMAGE}" -f "${SCRIPT_DIR}/Dockerfile.claude" "${SCRIPT_DIR}"
+    --build-context "claude-dist=${DIST}"
+agent_phase "image"
 
 # BUILDER: the identity's remote buildx builder (AGENT_BUILDER, default
 # finf-build) as docker run options, from agent-guards' fleet/builder.py in the
@@ -247,6 +274,8 @@ mapfile -d '' BUILDER_ARGS < <(
     docker run --rm --network none --entrypoint cat "${IMAGE}" \
         /usr/local/lib/agent-guards/fleet/builder.py 2>/dev/null |
         python3 -I - args ${AGENT_BUILDER+"${AGENT_BUILDER}"})
+
+agent_phase "builder"
 
 # Every session is a Remote Control session under NAME; arguments are passed to
 # claude after it (e.g. --resume <id>). Supplying --remote-control (or --rc)
@@ -332,7 +361,7 @@ if [[ ! -f "${CREDS}" ]]; then
 fi
 
 # Mount the host's apt proxy/cache config read-only, if present, so runtime
-# apt-get installs (see entrypoint.sh) go through the same proxy as the host
+# apt-get installs go through the same proxy as the host
 # -- mirrors the pip.conf mount below for pip.
 APT_PROXY_MOUNTS=()
 while IFS= read -r -d '' path; do
@@ -341,6 +370,8 @@ done < <(find /etc/apt/apt.conf.d -maxdepth 1 -iname '*proxy*' -print0 2>/dev/nu
 if [[ -f /etc/apt/apt.conf ]]; then
     APT_PROXY_MOUNTS+=(-v /etc/apt/apt.conf:/etc/apt/apt.conf:ro)
 fi
+
+agent_phase "mounts and host keys"
 
 # DOCKER PROXY: the session never sees the host's docker socket, only a
 # socket-proxy in front of it whose bind-mount allowlist covers the host
@@ -396,6 +427,8 @@ if [[ ! -S "${PROXY_DIR}/docker.sock" ]]; then
     exit 1
 fi
 
+agent_phase "Docker proxy"
+
 # --init runs Docker's built-in tini as the real PID 1 (entrypoint execs
 # claude as its child, not PID 1 itself), so orphaned grandchildren -- e.g.
 # workers left behind when claude kills a python multiprocessing pool -- get
@@ -405,6 +438,7 @@ STATUS=0
 docker run --rm -it \
     --name "${NAME}" \
     --init \
+    -e "AGENT_TIMING=${AGENT_TIMING:-0}" \
     --pids-limit "${PIDS_LIMIT}" \
     --memory "${MEMORY_LIMIT}" \
     --dns-search "${DNS_SEARCH}" \

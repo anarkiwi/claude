@@ -15,27 +15,13 @@
 # host with a GPU can build on an NVIDIA CUDA image instead; anything derived
 # from ubuntu:24.04 works unchanged, since every layer below is apt/noble.
 ARG BASE_IMAGE=ubuntu:24.04
+ARG AGENT_BASE=agent-base
+
 FROM rust:1.100-slim-bookworm AS rust-tools
 RUN rustup component add rustfmt clippy
 
-FROM ghcr.io/anarkiwi/agent-guards:0.24.0 AS guards
-
-FROM ${BASE_IMAGE}
-
-# Defaults describe the shared "claude" identity (UID 3001, "sw" group);
-# run.sh overrides them with the invoking user's own values. The group is the
-# host's "sw", shared by both identities, and is the user's *primary* group, so
-# everything written in the container is owned by it without a chgrp.
-ARG CONTAINER_USER=claude
-ARG CONTAINER_GROUP=sw
-ARG UID=3001
-ARG GID=3001
-# Must match the host's docker group so the mounted socket is writable.
-ARG DOCKER_GID=998
-# Home directory path: identical to the host, so $HOME-relative bind mounts
-# (~/.ssh, ~/.claude, ~/.gitconfig, ...) land in the right place.
-ARG HOME_DIR=/home/claude
-
+# hadolint ignore=DL3006
+FROM ${BASE_IMAGE} AS agent-base
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -44,14 +30,6 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # build-essential, python3-dev, pkg-config and gfortran are what a python sdist
 # needs to compile and cannot get from the index itself; cmake, ninja and meson
 # are wheels, so a PEP 517 backend pulls those in for itself.
-#
-# The libusb/libudev/hidapi/libftdi headers build the USB end of that: pyusb,
-# pyftdi, hidapi and cyusb all bind to one of them, and the runtime libraries
-# they pull in are also what those bindings dlopen once built. They belong in
-# the image rather than beside the entrypoint's device-conditional packages,
-# since a package is built against the headers whether or not a device happens
-# to be attached -- and under --privileged the container's /dev is a snapshot
-# that misses anything plugged in later (see hosts/vek-x.sh).
 RUN sed -i 's|https://|http://|g' \
         /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -60,7 +38,7 @@ RUN sed -i 's|https://|http://|g' \
         python3-pygments python3-yaml python3-packaging \
         libusb-1.0-0-dev libudev-dev libhidapi-dev libftdi1-dev \
         build-essential pkg-config gfortran sudo time black clang-format \
-        util-linux-extra
+        util-linux-extra alsa-utils v4l-utils usbutils
 
 # Docker CLI only (talks to the bind-mounted host daemon socket).
 # Stays on https: download.docker.com (CloudFront) 301-redirects http to https,
@@ -83,34 +61,12 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && apt-get update \
     && apt-get install -y --no-install-recommends gh
 
-# Create user/group matching the host. Reuse the GID if it already exists.
-# Ubuntu 24.04 ships a default "ubuntu" user at UID/GID 1000; remove it first
-# so it doesn't collide with the host-matched UID/GID below.
-RUN userdel -r ubuntu 2>/dev/null || true; \
-    if ! getent group "${GID}" >/dev/null; then groupadd -g "${GID}" "${CONTAINER_GROUP}"; fi \
-    && useradd -l -m -u "${UID}" -g "${GID}" -d "${HOME_DIR}" -s /bin/bash "${CONTAINER_USER}" \
-    && echo "${CONTAINER_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/"${CONTAINER_USER}" \
-    && chmod 0440 /etc/sudoers.d/"${CONTAINER_USER}" \
-    && install -d -o "${UID}" -g "${GID}" -m 0700 "${HOME_DIR}/.claude"
-
 # Group-writable by default, so what one identity in the shared "sw" group
 # creates stays writable by the other. login.defs covers anything that goes
 # through PAM, profile.d covers login shells (docker exec -l); the entrypoint
 # sets it for the session itself, which is exec'd directly.
 RUN sed -i 's/^UMASK.*/UMASK\t\t002/' /etc/login.defs \
     && echo 'umask 002' > /etc/profile.d/umask.sh
-
-# docker group with the host's GID, so the user can use the mounted socket.
-RUN if getent group "${DOCKER_GID}" >/dev/null; then \
-        usermod -aG "$(getent group "${DOCKER_GID}" | cut -d: -f1)" "${CONTAINER_USER}"; \
-    else \
-        groupadd -g "${DOCKER_GID}" docker && usermod -aG docker "${CONTAINER_USER}"; \
-    fi
-
-USER ${CONTAINER_USER}
-WORKDIR /scratch/anarkiwi/infra/claude
-
-ENV PATH="${HOME_DIR}/.local/bin:${PATH}"
 
 # BLAS/OpenMP/numba/rayon pools otherwise size themselves to the host's cores
 # in every process, so parallel test workers multiply into thousands of threads
@@ -124,6 +80,119 @@ ENV OMP_NUM_THREADS=2 \
     NUMBA_NUM_THREADS=2 \
     RAYON_NUM_THREADS=2
 
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) arch=x86_64; sha=244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd ;; \
+        arm64) arch=arm64; sha=e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950 ;; \
+        *) exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 3 "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_${arch}.tar.gz" -o /tmp/act.tar.gz \
+    && echo "$sha  /tmp/act.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/act.tar.gz -C /usr/local/bin act \
+    && rm /tmp/act.tar.gz
+
+COPY --from=rust-tools /usr/local/rustup/toolchains/*/ /opt/rust/
+ENV PATH="/opt/rust/bin:${PATH}"
+RUN cargo fmt --version && cargo clippy --version
+
+# Console scripts must use the session interpreter for local imports and installs.
+# hadolint ignore=DL3013
+RUN python3 -m venv /opt/agent-venv \
+    && /opt/agent-venv/bin/pip install --no-cache-dir \
+        setuptools wheel numpy scipy scikit-learn pylint pysayme \
+    && /opt/agent-venv/bin/python -c 'import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme' \
+    && mkdir /opt/agent-tools \
+    && for tool in /opt/agent-venv/bin/*; do \
+        if grep -q '^#!/opt/agent-venv/bin/python' "$tool"; then \
+            sed '1c#!/tmp/venv/bin/python' "$tool" > "/opt/agent-tools/${tool##*/}"; \
+        fi; \
+    done \
+    && chmod 0755 /opt/agent-tools/*
+
+FROM ghcr.io/anarkiwi/agent-guards:0.24.0 AS guards
+
+# hadolint ignore=DL3006
+FROM ${AGENT_BASE}
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# Host keys are trusted only from /etc/ssh/fleet/known_hosts: GitHub's published
+# keys and a scan of the ansible inventory, kept current by run.sh in a host
+# directory mounted read-only, beside the ssh_config that routes each inventory
+# name. No user file means nothing in the session can add or replace a key,
+# and strict checking makes an unlisted host fail at once rather than prompt.
+# The default docker socket path leads to the proxy socket in the directory
+# run.sh mounts at /run/docker-proxy, so every client finds it unconfigured.
+RUN printf '%s\n' \
+        'Include /etc/ssh/fleet/ssh_config' \
+        'GlobalKnownHostsFile /etc/ssh/fleet/known_hosts' \
+        'UserKnownHostsFile /dev/null' \
+        'StrictHostKeyChecking yes' \
+        'UpdateHostKeys no' \
+        > /etc/ssh/ssh_config.d/10-known-hosts.conf \
+    && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
+
+# Guards, agent-wait, pr-wait and fleet/known_hosts.py at the paths agent-guards renders
+# them for; the guards run on the system python3 by shebang, with black,
+# clang-format and pygments installed above.
+COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
+COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/agent-ci /usr/local/bin/
+RUN agent-ci -h && act --version
+
+# Canonical shared settings: this repo's settings.json (auto permission mode,
+# allow list) with the hooks agent-guards renders for claude. The entrypoint
+# overlays the result on the host seed, so it applies without host changes.
+# Every git commit or ref update in the container, however it is started,
+# also runs the agent-guards hooks on what it records, and git on PATH is the
+# agent-guards wrapper that keeps those hooks in place.
+COPY --from=guards /usr/local/share/agent-guards/claude/hooks.json /tmp/hooks.json
+COPY settings.json /tmp/settings.json
+RUN jq -s '.[0] * .[1]' /tmp/settings.json /tmp/hooks.json \
+        > /usr/local/share/claude-settings.json \
+    && chmod 0644 /usr/local/share/claude-settings.json \
+    && rm /tmp/settings.json /tmp/hooks.json \
+    && git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks \
+    && ln -sf /usr/local/lib/agent-guards/git-wrapper /usr/local/bin/git \
+    && python3 -m compileall -q /usr/local/lib/agent-guards
+
+# Defaults describe the shared "claude" identity (UID 3001, "sw" group);
+# run.sh overrides them with the invoking user's own values. The group is the
+# host's "sw", shared by both identities, and is the user's *primary* group, so
+# everything written in the container is owned by it without a chgrp.
+ARG CONTAINER_USER=claude
+ARG CONTAINER_GROUP=sw
+ARG UID=3001
+ARG GID=3001
+# Must match the host's docker group so the mounted socket is writable.
+ARG DOCKER_GID=998
+# Home directory path: identical to the host, so $HOME-relative bind mounts
+# (~/.ssh, ~/.claude, ~/.gitconfig, ...) land in the right place.
+ARG HOME_DIR=/home/claude
+
+# Create user/group matching the host. Reuse the GID if it already exists.
+# Ubuntu 24.04 ships a default "ubuntu" user at UID/GID 1000; remove it first
+# so it doesn't collide with the host-matched UID/GID below.
+RUN userdel -r ubuntu 2>/dev/null || true; \
+    if ! getent group "${GID}" >/dev/null; then groupadd -g "${GID}" "${CONTAINER_GROUP}"; fi \
+    && useradd -l -m -u "${UID}" -g "${GID}" -d "${HOME_DIR}" -s /bin/bash "${CONTAINER_USER}" \
+    && echo "${CONTAINER_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/"${CONTAINER_USER}" \
+    && chmod 0440 /etc/sudoers.d/"${CONTAINER_USER}" \
+    && install -d -o "${UID}" -g "${GID}" -m 0700 "${HOME_DIR}/.claude"
+
+# docker group with the host's GID, so the user can use the mounted socket.
+RUN if getent group "${DOCKER_GID}" >/dev/null; then \
+        usermod -aG "$(getent group "${DOCKER_GID}" | cut -d: -f1)" "${CONTAINER_USER}"; \
+    else \
+        groupadd -g "${DOCKER_GID}" docker && usermod -aG docker "${CONTAINER_USER}"; \
+    fi
+
+# The shared coding directives, installed as the container's global CLAUDE.md.
+COPY --from=guards --chown=${UID}:${GID} \
+    /usr/local/share/agent-guards/claude/CLAUDE.md "${HOME_DIR}/.claude/CLAUDE.md"
+
+USER ${CONTAINER_USER}
+WORKDIR /scratch/anarkiwi/infra/claude
+
+ENV PATH="${HOME_DIR}/.local/bin:${PATH}"
 # run.sh owns the terminal title (the container name); claude leaves it alone.
 ENV CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
 
@@ -143,68 +212,5 @@ COPY --from=claude-dist --chown=${UID}:${GID} --chmod=0755 \
 RUN ln -sf "${HOME_DIR}/.local/share/claude/versions/${CLAUDE_VERSION}" \
         "${HOME_DIR}/.local/bin/claude"
 
-# Host keys are trusted only from /etc/ssh/fleet/known_hosts: GitHub's published
-# keys and a scan of the ansible inventory, kept current by run.sh in a host
-# directory mounted read-only, beside the ssh_config that routes each inventory
-# name. No user file means nothing in the session can add or replace a key,
-# and strict checking makes an unlisted host fail at once rather than prompt.
-# The default docker socket path leads to the proxy socket in the directory
-# run.sh mounts at /run/docker-proxy, so every client finds it unconfigured.
-USER root
-RUN printf '%s\n' \
-        'Include /etc/ssh/fleet/ssh_config' \
-        'GlobalKnownHostsFile /etc/ssh/fleet/known_hosts' \
-        'UserKnownHostsFile /dev/null' \
-        'StrictHostKeyChecking yes' \
-        'UpdateHostKeys no' \
-        > /etc/ssh/ssh_config.d/10-known-hosts.conf \
-    && ln -sf /run/docker-proxy/docker.sock /run/docker.sock
-ARG TARGETARCH
-RUN case "$TARGETARCH" in \
-        amd64) arch=x86_64; sha=244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd ;; \
-        arm64) arch=arm64; sha=e7544abd0d74a06fd63a158a45c0f935c54a3f8759bf4c615034b1eb66d3a950 ;; \
-        *) exit 1 ;; \
-    esac \
-    && curl -fsSL --retry 3 "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_${arch}.tar.gz" -o /tmp/act.tar.gz \
-    && echo "$sha  /tmp/act.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/act.tar.gz -C /usr/local/bin act \
-    && rm /tmp/act.tar.gz
-
-USER ${CONTAINER_USER}
-
-COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
-
-COPY --from=rust-tools /usr/local/rustup/toolchains/*/ /opt/rust/
-ENV PATH="/opt/rust/bin:${PATH}"
-RUN cargo fmt --version && cargo clippy --version
-
-# Guards, agent-wait, pr-wait and fleet/known_hosts.py at the paths agent-guards renders
-# them for; the guards run on the system python3 by shebang, with black,
-# clang-format and pygments installed above.
-COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
-COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/agent-ci /usr/local/bin/
-RUN agent-ci -h && act --version
-
-# Canonical shared settings: this repo's settings.json (auto permission mode,
-# allow list) with the hooks agent-guards renders for claude. The entrypoint
-# overlays the result on the host seed, so it applies without host changes.
-# Every git commit or ref update in the container, however it is started,
-# also runs the agent-guards hooks on what it records, and git on PATH is the
-# agent-guards wrapper that keeps those hooks in place.
-USER root
-COPY --from=guards /usr/local/share/agent-guards/claude/hooks.json /tmp/hooks.json
-COPY settings.json /tmp/settings.json
-RUN jq -s '.[0] * .[1]' /tmp/settings.json /tmp/hooks.json \
-        > /usr/local/share/claude-settings.json \
-    && chmod 0644 /usr/local/share/claude-settings.json \
-    && rm /tmp/settings.json /tmp/hooks.json \
-    && git config --system core.hooksPath /usr/local/lib/agent-guards/git-hooks \
-    && ln -sf /usr/local/lib/agent-guards/git-wrapper /usr/local/bin/git \
-    && python3 -m compileall -q /usr/local/lib/agent-guards
-USER ${CONTAINER_USER}
-
-# The shared coding directives, installed as the container's global CLAUDE.md.
-COPY --from=guards --chown=${UID}:${GID} \
-    /usr/local/share/agent-guards/claude/CLAUDE.md "${HOME_DIR}/.claude/CLAUDE.md"
-
+COPY --chmod=0755 entrypoint.sh overlay.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

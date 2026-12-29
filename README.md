@@ -5,8 +5,12 @@ Containerized Claude Code, with the shared guard hooks and directives of
 
 ## Use
 
-    ./run.sh                 # build image, start an interactive Remote Control session
+    ./run.sh                 # reuse or build the image and start Remote Control
     ./run.sh <claude args>   # extra args go to claude, e.g. --resume <session-id>
+
+Set `AGENT_TIMING=1` to print startup times and `AGENT_REBUILD=1` to force
+a build. See [image reuse](docs/container.md#image-reuse) for the refresh
+policy and shared base.
 
 Must be run as the shared `claude` (default) or `ansible` identity; any other
 user is rejected. Runs the native `claude` binary as that user, with its
