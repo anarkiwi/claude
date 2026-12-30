@@ -135,6 +135,11 @@ RUN printf '%s\n' \
 # them for; the guards run on the system python3 by shebang, with black,
 # clang-format and pygments installed above.
 COPY --from=guards /usr/local/lib/agent-guards/ /usr/local/lib/agent-guards/
+# Keep the hook interpreter independent of the writable session overlay.
+RUN /usr/bin/python3 -m pip install --no-cache-dir --target /usr/local/lib/agent-guards gateburner==0.10.0 \
+    && /opt/agent-venv/bin/pip install --no-cache-dir gateburner==0.10.0 \
+    && ln -s /opt/agent-venv/bin/gateburner /usr/local/bin/gateburner \
+    && PYTHONPATH=/usr/local/lib/agent-guards /usr/bin/python3 -c 'from gateburner.policy import precision_violations; assert list(precision_violations("import numpy as np; np.zeros(1)"))'
 COPY --from=guards /usr/local/bin/pr-wait /usr/local/bin/agent-wait /usr/local/bin/agent-ci /usr/local/bin/
 RUN agent-ci -h && act --version
 
