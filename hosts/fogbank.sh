@@ -11,8 +11,7 @@
 # mount of a missing node is worse: docker materialises it as a root-owned
 # directory on the host, which then shadows the real character device for
 # every program on that host.
-#
-# No /synology mount: that tree is vek-x's.
+AGENT_SYNOLOGY="${AGENT_SYNOLOGY:-1}"
 HOST_DOCKER_ARGS+=(
     --privileged
 )
