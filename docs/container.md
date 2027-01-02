@@ -145,8 +145,8 @@ All host-side sources are the invoking identity's `$HOME`.
 - `/tmp/venv` holds session-installed packages across restarts. The
   entrypoint repairs missing or dangling interpreter links in place. The
   overlay's site-packages precede the read-only `/opt/agent-venv`, which
-  supplies pip, setuptools, wheel, NumPy, SciPy, scikit-learn, pylint and
-  pysayme. Image console scripts in `/opt/agent-tools` use the session
+  supplies pip, setuptools, wheel, NumPy, SciPy, scikit-learn, pylint,
+  pysayme and PyYAML. Image console scripts in `/opt/agent-tools` use the session
   interpreter. Local installs and upgrades stay in the overlay.
 
 `.credentials.json` is the only read-write host state, so a fresh login sticks;

@@ -102,7 +102,7 @@ docker run --rm --network none --entrypoint bash "${IMAGE}" -euc '
     source /usr/local/bin/overlay.sh
     [[ ! -w /opt/agent-venv/bin && -w "${VIRTUAL_ENV}/bin" ]]
     command -v aplay v4l2-ctl lsusb
-    python -c "import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme"
+    python -c "import numpy, scipy, sklearn, setuptools, wheel, pylint, pysayme, yaml"
     pip --version && pylint --version' >/dev/null || rc=$?
 result "${rc}"
 
