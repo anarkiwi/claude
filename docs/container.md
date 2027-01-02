@@ -182,7 +182,7 @@ computed on each run from the host filesystem as everything except
 
     /home  /root  /proc  /var/run  /run/docker.sock  $(realpath $HOME)
 
-expanding only the ancestors of a denied path, so `/run` contributes its
+plus `/synology/ansible` for identities other than `ansible`, expanding only the ancestors of a denied path, so `/run` contributes its
 entries other than `docker.sock`, and `/` itself is not allowed. So a container
 an agent starts can neither write the identity's home, nor reach it through
 `/proc/<pid>/root`, nor take the raw socket, which would bypass the proxy.
@@ -294,6 +294,15 @@ not just the container, until it is `rmdir`'d and the device re-enumerated.
 Mounting host `/dev` wholesale via `--privileged` also tracks hotplug, which
 a per-node bind mount cannot: it pins one inode, so a replugged device leaves
 the container holding a stale node.
+
+## NAS ansible tree
+
+`AGENT_SYNOLOGY=1` mounts `/synology/ansible` read-write at the same path, only
+for the `ansible` identity. It defaults to 1 on the hosts whose
+`hosts/<hostname>.sh` sets it (`vek-x`, `fogbank`) and 0 elsewhere; the
+environment overrides either. `run.sh` exits if
+`/synology/ansible/.ansible_vault_finf` is unreadable, so the host needs the
+NAS (auto)mounted; `AGENT_SYNOLOGY=0` starts without it.
 
 ## GPU
 

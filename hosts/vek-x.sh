@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Host-specific docker flags for vek-x: full privileged access, plus the
-# ansible tree this host keeps on the NAS. Sourced by run.sh, which
-# pre-declares HOST_DOCKER_ARGS.
+# Host-specific docker flags for vek-x: full privileged access, plus the NAS
+# ansible tree for the ansible identity. Sourced by run.sh, which pre-declares
+# HOST_DOCKER_ARGS.
 #
 # Deliberately no -v /dev/... device mounts: --privileged lifts the device
 # cgroup controller and populates the container's /dev with the host's device
@@ -23,7 +23,7 @@
 # device until someone rmdir's it. Same failure mode the CREDS block in run.sh
 # guards against, but on devtmpfs, where it also breaks the device for every
 # other program on the host.
+AGENT_SYNOLOGY="${AGENT_SYNOLOGY:-1}"
 HOST_DOCKER_ARGS+=(
     --privileged
-    -v /synology/ansible:/synology/ansible
 )

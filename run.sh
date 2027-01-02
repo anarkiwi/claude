@@ -246,6 +246,16 @@ if [[ -f "${HOST_CONFIG}" ]]; then
     source "${HOST_CONFIG}"
 fi
 
+# The ansible tree on the NAS. The -r test triggers its automount, and keeps
+# docker from creating a missing bind source.
+if [[ ${AGENT_SYNOLOGY:-0} == 1 && ${CONTAINER_USER} == ansible ]]; then
+    if [[ ! -r /synology/ansible/.ansible_vault_finf ]]; then
+        echo '!! /synology/ansible/.ansible_vault_finf is unreadable: mount the NAS or set AGENT_SYNOLOGY=0' >&2
+        exit 1
+    fi
+    HOST_DOCKER_ARGS+=(-v /synology/ansible:/synology/ansible)
+fi
+
 AGENT_BASE=${AGENT_BASE:-agent-base}
 if [[ ${AGENT_BASE} != agent-base && ! ${AGENT_BASE} =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]; then
     echo '!! AGENT_BASE must be a digest-pinned image' >&2
@@ -384,6 +394,7 @@ agent_phase "mounts and host keys"
 # like finf-ansible can hand the identity's keys to their own containers.
 DENY=(/home /root /proc /var/run /run/docker.sock
     "$(realpath "${HOME}")" "$(realpath /var/run/docker.sock)")
+[[ ${CONTAINER_USER} == ansible ]] || DENY+=(/synology/ansible)
 bind_allow() {
     local child deny
     while IFS= read -r -d '' child; do
